@@ -316,7 +316,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
             Align.run(&photos, on: m, slack: slack) { Studio.pixels(folder.appending(path: files[$0]), width: 960) }
             for pass in 0..<2 {
                 let fine: Float = pass == 0 ? 1 : 0.5
-                m = Relief.carve(m, photos: photos, load: { Studio.pixels(folder.appending(path: files[$0]), width: width) }, reach: r.relief * fine, spacing: r.pixel * (pass == 0 ? 1.3 : 1) * Float(1920 / width), slack: slack).mesh
+                m = Relief.carve(m, photos: photos, load: { Studio.pixels(folder.appending(path: files[$0]), width: width) }, reach: r.relief * fine, spacing: r.pixel * (pass == 0 ? 1.3 : 1) * (1920 / Float(width)), slack: slack).mesh
                 if pass == 0 { Align.run(&photos, on: m, slack: slack, load: { Studio.pixels(folder.appending(path: files[$0]), width: 960) }, iterations: 10) }
             }
             for i in kept.indices { kept[i].photo = photos[i] }
