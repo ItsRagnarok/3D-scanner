@@ -1,5 +1,6 @@
 import ARKit
 import SceneKit
+import SwiftUI
 import ScanCore
 
 /// What is seen while scanning: the laser's points coloured by distance, and the mesh as it grows.

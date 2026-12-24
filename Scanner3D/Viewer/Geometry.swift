@@ -1,6 +1,10 @@
 import SceneKit
 import ScanCore
 
+// ScanCore and simd both offer these; the app settles on one.
+func length(_ v: Vec3) -> Float { simd_length(v) }
+func normalize(_ v: Vec3) -> Vec3 { simd_length(v) > 0 ? simd_normalize(v) : v }
+
 extension SCNGeometrySource {
     static func vectors(_ v: [Vec3], _ semantic: Semantic) -> SCNGeometrySource {
         SCNGeometrySource(data: v.withUnsafeBytes { Data($0) }, semantic: semantic, vectorCount: v.count, usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: MemoryLayout<Vec3>.stride)
