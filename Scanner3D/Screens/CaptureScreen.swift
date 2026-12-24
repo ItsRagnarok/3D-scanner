@@ -115,6 +115,7 @@ struct CaptureScreen: View {
         switch session.hint {
         case .aim: return session.face ? "Privește spre telefon" : session.recipe.reach == nil ? "Îndreaptă telefonul spre perete" : "Pune cercul pe \(session.subject == .person ? "persoană" : session.subject == .model ? "machetă" : "obiect")"
         case .go: return "Continuă la fel"
+        case .floor: return session.subject == .person ? "Arată-mi podeaua" : "Arată-mi masa"
         case .slower: return "Mai încet"
         case .closer: return "Apropie-te"
         case .farther: return "Depărtează-te puțin"
@@ -129,6 +130,7 @@ struct CaptureScreen: View {
         if session.phase == .aiming { return "Apoi apasă butonul din mijloc." }
         if session.phase == .paused, session.hint != .done { return "Apasă butonul ca să continui de unde ai rămas." }
         switch session.hint {
+        case .floor: return "Coboară telefonul o clipă, apoi încadrează din nou."
         case .slower: return "La viteza asta cadrele nu se potrivesc între ele."
         case .lost: return "Îndreaptă telefonul spre o zonă deja scanată."
         case .faceLost: return "Ține fața în cadru, cu lumină pe ea."

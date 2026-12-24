@@ -7,7 +7,7 @@ import ScanCore
 final class ScanSession: NSObject, ObservableObject, ARSessionDelegate {
     enum Phase { case aiming, scanning, paused }
     enum Trouble: Equatable { case noCamera, noSensor, failed(String) }
-    enum Hint { case aim, go, slower, closer, farther, lost, faceLost, full, nearly, done }
+    enum Hint { case aim, go, floor, slower, closer, farther, lost, faceLost, full, nearly, done }
 
     struct Result { var mesh: Mesh; var hasFloor: Bool }
 
@@ -148,6 +148,8 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate {
         let middle = raw.centerDistance
         var next: Hint = running ? .go : .aim, pose = f.pose
 
+        // While aiming, remember where the floor is: it may be out of sight when the scan starts.
+        if region == nil, recipe.reach != nil, !face, let middle, let g = f.ground(near: f.pose.apply(Vec3(0, 0, -middle)), within: 2) { ground = g }
         if running {
             var tooFast = false
             if let (p, t) = lastPose {
@@ -163,7 +165,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate {
                 fused += 1
                 waiting.formUnion(volume.takeChanges())
                 if fused % 3 == 0 { refresh() }
-            }
+            } else if middle != nil { next = .floor }
         }
         if next == .go || next == .aim, let middle, recipe.reach != nil {
             if middle > recipe.range.upperBound * 0.85 { next = .closer } else if middle < recipe.range.lowerBound * 1.1 { next = .farther }
@@ -188,7 +190,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate {
             var ahead = hit - f.pose.t
             ahead.y = 0
             let center = hit + normalize(ahead) * recipe.depth
-            guard let g = f.ground(near: center, within: reach.radius * 1.6) ?? (subject == .person ? f.pose.t.y - 1.4 : nil) else { return false }
+            guard let g = f.ground(near: center, within: reach.radius * 1.6) ?? ground else { return false }
             ground = g
             region = Region(center: Vec3(center.x, g, center.z), radius: reach.radius, bottom: g - recipe.voxel * 3, top: g + reach.height)
         }
