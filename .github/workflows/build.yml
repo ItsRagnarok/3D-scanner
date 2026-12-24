@@ -17,7 +17,7 @@ jobs:
       - run: swift test -c release -Xswiftc -enable-testing --package-path ScanCore
 
   iphone:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +31,7 @@ jobs:
         with: { name: Scanner3D-unsigned, path: Scanner3D-unsigned.ipa }
 
   screens:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
