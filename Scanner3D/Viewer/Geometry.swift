@@ -19,6 +19,21 @@ extension SCNGeometry {
         return SCNGeometry(sources: s, elements: [e])
     }
 
+    /// The model with its picture. Corners are not shared, because each triangle has its own place in the picture.
+    static func painted(_ m: Model) -> SCNGeometry? {
+        guard m.isPainted, let jpeg = m.picture, let image = UIImage(data: jpeg) else { return nil }
+        let mesh = m.mesh, n = mesh.normals()
+        let uv = SCNGeometrySource(data: m.uv.withUnsafeBytes { Data($0) }, semantic: .texcoord, vectorCount: m.uv.count, usesFloatComponents: true, componentsPerVector: 2, bytesPerComponent: 4, dataOffset: 0, dataStride: 8)
+        let e = SCNGeometryElement(data: (0..<UInt32(mesh.indices.count)).map { $0 }.withUnsafeBytes { Data($0) }, primitiveType: .triangles, primitiveCount: mesh.triangleCount, bytesPerIndex: 4)
+        let g = SCNGeometry(sources: [.vectors(mesh.indices.map { mesh.positions[Int($0)] }, .vertex), .vectors(mesh.indices.map { n[Int($0)] }, .normal), uv], elements: [e]), mat = SCNMaterial()
+        mat.lightingModel = .constant // the light is already in the picture
+        mat.diffuse.contents = image
+        mat.diffuse.mipFilter = .linear; mat.diffuse.maxAnisotropy = 8
+        mat.diffuse.wrapS = .clamp; mat.diffuse.wrapT = .clamp
+        g.materials = [mat]
+        return g
+    }
+
     static func points(_ p: [Vec3], colors: [Vec3], size: CGFloat) -> SCNGeometry {
         let e = SCNGeometryElement(data: (0..<UInt32(p.count)).map { $0 }.withUnsafeBytes { Data($0) }, primitiveType: .point, primitiveCount: p.count, bytesPerIndex: 4)
         e.pointSize = 0.01; e.minimumPointScreenSpaceRadius = size / 2; e.maximumPointScreenSpaceRadius = size / 2

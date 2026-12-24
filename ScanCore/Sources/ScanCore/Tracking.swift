@@ -3,7 +3,7 @@ import Foundation
 extension Volume {
     /// Nudges the camera pose so that the new depth image lands on the surface fused so far.
     /// Returns nil when there is too little overlap to say anything.
-    func refine(_ frame: DepthFrame, from start: Pose, iterations: Int = 8, samples: Int = 4000) -> Pose? {
+    func refine(_ frame: DepthFrame, from start: Pose, iterations: Int = 8, samples: Int = 4000, hold: Double = 1) -> Pose? {
         let step = max(1, Int((Double(frame.width * frame.height) / Double(samples)).squareRoot().rounded()))
         let normals = frame.normals()
         var points: [(p: Vec3, n: Vec3)] = []
@@ -41,9 +41,9 @@ extension Volume {
             for i in 0..<6 {
                 for j in 0..<i { A[i * 6 + j] = A[j * 6 + i] }
                 // What the shape cannot pin down (sliding along a wall, turning a pillar) stays where ARKit put it.
-                let hold = Double(used) * (i < 3 ? 0.02 : 0.03)
-                A[i * 6 + i] += hold
-                b[i] -= hold * Double(total[i])
+                let h = Double(used) * hold * (i < 3 ? 0.02 : 0.03)
+                A[i * 6 + i] += h
+                b[i] -= h * Double(total[i])
             }
             guard let x = solve(&A, &b) else { return nil }
             let w = Vec3(Float(x[0]), Float(x[1]), Float(x[2])), t = Vec3(Float(x[3]), Float(x[4]), Float(x[5]))

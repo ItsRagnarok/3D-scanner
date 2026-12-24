@@ -17,21 +17,41 @@ final class ModelStage {
         camera.camera = SCNCamera()
         camera.camera!.fieldOfView = 34
         let sun = SCNNode(), fill = SCNNode(), sky = SCNNode()
-        sun.light = SCNLight(); sun.light!.type = .directional; sun.light!.intensity = 760
+        sun.light = SCNLight(); sun.light!.type = .directional; sun.light!.intensity = 900
         sun.light!.castsShadow = true; sun.light!.shadowMode = .deferred; sun.light!.shadowRadius = 6; sun.light!.shadowSampleCount = 16
         sun.light!.shadowColor = UIColor(white: 0, alpha: 0.32); sun.light!.shadowMapSize = CGSize(width: 2048, height: 2048); sun.light!.automaticallyAdjustsShadowProjection = true
         sun.eulerAngles = SCNVector3(-0.95, 0.65, 0)
         fill.light = SCNLight(); fill.light!.type = .directional; fill.light!.intensity = 230
         fill.eulerAngles = SCNVector3(-0.2, -1.4, 0)
-        sky.light = SCNLight(); sky.light!.type = .ambient; sky.light!.intensity = 330; sky.light!.color = UIColor(red: 0.93, green: 0.95, blue: 1, alpha: 1)
+        sky.light = SCNLight(); sky.light!.type = .ambient; sky.light!.intensity = 250; sky.light!.color = UIColor(red: 0.93, green: 0.95, blue: 1, alpha: 1)
         for n in [sun, fill, sky, body, extras, shadow, camera] { scene.rootNode.addChildNode(n) }
     }
 
-    func show(_ m: Mesh, look: Look, tint: UIColor = .white, inside: Bool = false, holes: Bool = false, ground: Bool = true) {
+    func show(_ model: Model, look: Look, inside: Bool = false) {
+        show(model.mesh, look: look, inside: inside, painted: look == .color ? painted(model) : nil)
+    }
+
+    /// Unpacking the picture takes a moment: keep the last one.
+    private var lastPainted: (Data, SCNGeometry)?
+    private func painted(_ m: Model) -> SCNGeometry? {
+        if let l = lastPainted, l.0 == m.picture { return l.1 }
+        guard let g = SCNGeometry.painted(m) else { return nil }
+        lastPainted = (m.picture!, g)
+        return g
+    }
+
+    func show(_ m: Mesh, look: Look, tint: UIColor = .white, inside: Bool = false, holes: Bool = false, ground: Bool = true, painted: SCNGeometry? = nil) {
         bounds = m.bounds
         for n in body.childNodes { n.removeFromParentNode() }
         let size = max(bounds.size.x, bounds.size.y, bounds.size.z, 0.01)
-        if look == .points {
+        // Soft shade in folds and corners brings the relief out.
+        camera.camera!.screenSpaceAmbientOcclusionIntensity = look == .clay ? 1.3 : 0
+        camera.camera!.screenSpaceAmbientOcclusionRadius = CGFloat(size * 0.025)
+        if let painted {
+            painted.firstMaterial!.isDoubleSided = !inside
+            depthMaterial = nil
+            body.addChildNode(SCNNode(geometry: painted))
+        } else if look == .points {
             // Enough points to read the shape, not so many that it turns solid.
             let step = max(1, m.positions.count / 60_000), pick = stride(from: 0, to: m.positions.count, by: step), colored = m.colors.count == m.positions.count
             body.addChildNode(SCNNode(geometry: .points(pick.map { m.positions[$0] }, colors: pick.map { colored ? linear(m.colors[$0]) : Vec3(0.8, 0.8, 0.8) }, size: 7)))
@@ -196,9 +216,11 @@ extension Subject {
 
 enum Snapshot {
     /// The picture for the library.
-    static func png(_ m: Mesh, subject: Subject, look: Look = .color, square: Bool = false) -> Data? {
+    static func png(_ m: Model, subject: Subject) -> Data? { png(m.mesh, subject: subject, painted: SCNGeometry.painted(m)) }
+
+    static func png(_ m: Mesh, subject: Subject, look: Look = .color, square: Bool = false, painted: SCNGeometry? = nil) -> Data? {
         let r = SCNRenderer(device: nil), s = ModelStage()
-        s.show(m, look: look, inside: subject == .room, ground: !square)
+        s.show(m, look: look, inside: subject == .room, ground: !square, painted: painted)
         s.frame(aspect: square ? 1 : 1.4, fill: square ? 0.92 : 0.78, yaw: 0.55, pitch: subject.pitch)
         r.scene = s.scene
         r.pointOfView = s.camera

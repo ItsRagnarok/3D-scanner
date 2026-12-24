@@ -24,8 +24,8 @@ enum Subject: String, Codable, CaseIterable, Identifiable {
     var tips: [String] {
         switch self {
         case .building: ["Ține telefonul la 3–5 m de perete.", "LiDAR-ul măsoară până la 5 m. Etajele de sus le prinzi de la balcon sau de pe schelă.", "Evită soarele direct, slăbește semnalul."]
-        case .model: ["Prima tură de sus, a doua la nivelul machetei.", "Mergi încet. Detaliile sub 1 cm se pierd.", "Plexiglasul și oglinzile ies prost. Dă-le jos dacă poți."]
-        case .person: ["Brațele puțin depărtate de corp, privirea înainte.", "Mergi încet, un cerc complet în jurul persoanei.", "Ridică telefonul la un moment dat, ca să prinzi și creștetul."]
+        case .model: ["Prima tură de sus, a doua la nivelul machetei.", "Mergi încet, cu lumină bună. Așa ies și detaliile mici.", "Plexiglasul și oglinzile ies prost. Dă-le jos dacă poți."]
+        case .person: ["Brațele puțin depărtate de corp, privirea înainte.", "Lumină bună și mers încet, un cerc complet.", "Ridică telefonul la un moment dat, ca să prinzi și creștetul."]
         case .room: ["Pornește din ușă și fă un tur complet.", "Aprinde lumina, telefonul își urmărește mai bine poziția.", "Oglinzile și geamurile mari păcălesc LiDAR-ul."]
         case .object: ["Pune-l pe o masă goală, cu loc în jur.", "Trei ture încete: de jos, din față și de sus.", "Obiectele lucioase, transparente sau mai mici de 10 cm ies greu."]
         }
@@ -48,9 +48,10 @@ enum Subject: String, Codable, CaseIterable, Identifiable {
     var isSurface: Bool { self == .room }
 }
 
-/// Settings of the fusion.
+/// Settings of the fusion. Lengths in metres.
 struct Recipe {
-    var voxel: Float
+    /// Grid of the live view, and of the final model.
+    var voxel, fine: Float
     var range: ClosedRange<Float>
     /// Readings below this confidence (0–2) are dropped.
     var confidence: UInt8
@@ -60,23 +61,28 @@ struct Recipe {
     var depth: Float = 0
     var refines: Bool
     var smoothing: Int
+    /// How far the photos may move the surface, and the size of one photo pixel on it.
+    var relief, pixel: Float
+    /// Triangles of the final model.
+    var budget: Int
 
     init(_ s: Subject, face: Bool) {
         if face {
-            self.init(voxel: 0.0025, range: 0.15...0.7, confidence: 0, reach: (0.17, 0.42), depth: 0, refines: true, smoothing: 4)
+            self.init(voxel: 0.0025, fine: 0.0015, range: 0.15...0.7, confidence: 0, reach: (0.17, 0.42), refines: true, smoothing: 3, relief: 0.003, pixel: 0.0004, budget: 200_000)
             return
         }
         switch s {
-        case .building: self.init(voxel: 0.04, range: 0.3...5, confidence: 1, reach: nil, refines: false, smoothing: 2)
-        case .room: self.init(voxel: 0.025, range: 0.3...5, confidence: 1, reach: nil, refines: false, smoothing: 2)
-        case .person: self.init(voxel: 0.008, range: 0.25...2.6, confidence: 2, reach: (0.65, 2.25), depth: 0.12, refines: true, smoothing: 4)
-        case .model: self.init(voxel: 0.005, range: 0.2...1.6, confidence: 2, reach: (0.75, 0.8), depth: 0.2, refines: true, smoothing: 3)
-        case .object: self.init(voxel: 0.004, range: 0.2...1.0, confidence: 2, reach: (0.3, 0.6), depth: 0.05, refines: true, smoothing: 4)
+        case .building: self.init(voxel: 0.04, fine: 0.028, range: 0.3...5, confidence: 1, refines: false, smoothing: 2, relief: 0.035, pixel: 0.003, budget: 300_000)
+        case .room: self.init(voxel: 0.025, fine: 0.016, range: 0.3...5, confidence: 1, refines: false, smoothing: 2, relief: 0.018, pixel: 0.002, budget: 300_000)
+        case .person: self.init(voxel: 0.008, fine: 0.004, range: 0.25...2.6, confidence: 2, reach: (0.65, 2.25), depth: 0.12, refines: true, smoothing: 3, relief: 0.007, pixel: 0.0012, budget: 220_000)
+        case .model: self.init(voxel: 0.005, fine: 0.003, range: 0.2...1.6, confidence: 2, reach: (0.75, 0.8), depth: 0.2, refines: true, smoothing: 2, relief: 0.006, pixel: 0.0006, budget: 260_000)
+        case .object: self.init(voxel: 0.004, fine: 0.002, range: 0.2...1.0, confidence: 2, reach: (0.3, 0.6), depth: 0.05, refines: true, smoothing: 3, relief: 0.006, pixel: 0.0005, budget: 220_000)
         }
     }
 
-    private init(voxel: Float, range: ClosedRange<Float>, confidence: UInt8, reach: (radius: Float, height: Float)?, depth: Float = 0, refines: Bool, smoothing: Int) {
-        self.voxel = voxel; self.range = range; self.confidence = confidence; self.reach = reach; self.depth = depth; self.refines = refines; self.smoothing = smoothing
+    private init(voxel: Float, fine: Float, range: ClosedRange<Float>, confidence: UInt8, reach: (radius: Float, height: Float)? = nil, depth: Float = 0, refines: Bool, smoothing: Int, relief: Float, pixel: Float, budget: Int) {
+        self.voxel = voxel; self.fine = fine; self.range = range; self.confidence = confidence; self.reach = reach; self.depth = depth; self.refines = refines
+        self.smoothing = smoothing; self.relief = relief; self.pixel = pixel; self.budget = budget
     }
 }
 
@@ -91,7 +97,7 @@ enum Purpose: String, Codable, CaseIterable, Identifiable {
         case .print: "Model închis, fără găuri, la scara ta"
         case .cad: "Cote, secțiuni 2D și nor de puncte"
         case .ar: "Îl trimiți și se vede direct pe telefon"
-        case .art: "Plasă ușoară, cu culori"
+        case .art: "Model cu textură, gata de folosit"
         }
     }
     var icon: String { switch self { case .print: "printer.dotmatrix"; case .cad: "ruler"; case .ar: "arkit"; case .art: "cube.transparent" } }
@@ -107,7 +113,7 @@ enum FileKind: String, Identifiable {
         switch self {
         case .stl: "Doar forma, în milimetri. Se deschide în orice slicer."
         case .threeMF: "Forma, culorile și mărimea în mm, într-un singur fișier."
-        case .obj: "Modelul 3D cu culori, pentru SketchUp, Rhino și Blender."
+        case .obj: "Modelul 3D cu textură, într-un zip. Pentru SketchUp, Rhino și Blender."
         case .dxf: "Secțiuni 2D cotate, pentru AutoCAD și ArchiCAD."
         case .pdf: "Aceleași secțiuni, la scară, gata de tipărit."
         case .points: "Norul de puncte, cu culoare."

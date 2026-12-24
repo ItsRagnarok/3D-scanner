@@ -1,4 +1,5 @@
 import ARKit
+import AVFoundation
 import os
 import SwiftUI
 import ScanCore
@@ -9,7 +10,10 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
     enum Trouble: Equatable { case noCamera, noSensor, failed(String) }
     enum Hint { case aim, go, floor, slower, closer, farther, lost, faceLost, full, nearly, done }
 
-    struct Result { var mesh: Mesh; var hasFloor: Bool }
+    struct Result { var model: Model; var hasFloor: Bool; var photos: [KeptPhoto]; var folder: URL; var frames: Data }
+
+    /// A camera picture that came with a depth frame.
+    struct Shot { var photo: Photo; var sharp: Float; var encode: () -> Data? }
 
     static let sectors = 36
 
@@ -45,6 +49,10 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
     private var areas: [BlockKey: Double] = [:]
     private var drawn: [BlockKey: Int] = [:]
     private var fused = 0
+    private let keeper = PhotoKeeper()
+    /// Every frame that was fused, for the second pass.
+    private var stored: [StoredFrame] = []
+    private var storeEvery = 1
 
     static func isSupported(face: Bool) -> Bool {
         #if targetEnvironment(simulator)
@@ -79,6 +87,8 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
             let c = ARWorldTrackingConfiguration()
             c.frameSemantics = .sceneDepth
             c.environmentTexturing = .none
+            // The largest 4:3 picture: that is the one the depth lines up with.
+            if let f = ARWorldTrackingConfiguration.supportedVideoFormats.filter({ abs($0.imageResolution.width / $0.imageResolution.height - 4 / 3) < 0.01 }).max(by: { ($0.imageResolution.width, Double($0.framesPerSecond)) < ($1.imageResolution.width, Double($1.framesPerSecond)) }) { c.videoFormat = f }
             ar.run(c, options: [.resetTracking, .removeExistingAnchors])
         }
         #endif
@@ -87,6 +97,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
 
     @MainActor func close() {
         ar.pause()
+        holdColours(false)
         work.async { self.running = false }
         UIApplication.shared.isIdleTimerDisabled = false
     }
@@ -94,8 +105,19 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
     func toggle() {
         phase = phase == .scanning ? .paused : .scanning
         let on = phase == .scanning
+        holdColours(true)
         work.async { self.running = on; self.lastPose = nil }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    /// Keeps the camera from changing its white balance half way round, which would leave patches of different tint.
+    private func holdColours(_ hold: Bool) {
+        #if !targetEnvironment(simulator)
+        guard !face, let d = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera, (try? d.lockForConfiguration()) != nil else { return }
+        let mode: AVCaptureDevice.WhiteBalanceMode = hold ? .locked : .continuousAutoWhiteBalance
+        if d.isWhiteBalanceModeSupported(mode) { d.whiteBalanceMode = mode }
+        d.unlockForConfiguration()
+        #endif
     }
 
     /// Share of what has to be seen, 0...1; nil where there is no natural end (a building).
@@ -119,9 +141,13 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
         if case .normal = frame.camera.trackingState { lost = false } else { lost = true }
         var depth: DepthFrame?, toWorld = matrix_identity_float4x4
         if face { if let (d, m) = DepthReader.face(frame) { depth = d; toWorld = m } } else { depth = DepthReader.lidar(frame) }
-        let time = frame.timestamp
+        let time = frame.timestamp, picture = frame.capturedImage, shot: Shot? = depth.map { d in
+            let k = frame.camera.intrinsics, size = frame.camera.imageResolution
+            let p = Photo(width: Int(size.width), height: Int(size.height), fx: k.columns.0.x, fy: k.columns.1.y, cx: k.columns.2.x, cy: k.columns.2.y, pose: d.pose)
+            return Shot(photo: p, sharp: PhotoKeeper.sharpness(picture), encode: { PhotoKeeper.jpeg(picture) })
+        }
         work.async {
-            self.take(depth, toWorld: toWorld, lost: lost && !self.face, time: time)
+            self.take(depth, shot: shot, toWorld: toWorld, lost: lost && !self.face, time: time)
             self.busy.withLock { $0 = false }
         }
     }
@@ -138,7 +164,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
 
     // MARK: Fusion, on `work`
 
-    private func take(_ frame: DepthFrame?, toWorld: simd_float4x4, lost: Bool, time: Double) {
+    private func take(_ frame: DepthFrame?, shot: Shot?, toWorld: simd_float4x4, lost: Bool, time: Double) {
         guard var f = frame, !lost else {
             let h: Hint = face ? .faceLost : .lost
             DispatchQueue.main.async { self.hint = h; self.distance = nil }
@@ -163,6 +189,8 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
             else if prepare(f, middle: middle) {
                 if recipe.refines { pose = tracker.track(f, in: volume); f.pose = pose }
                 volume.integrate(f)
+                store(f)
+                if var s = shot { s.photo.pose = pose; keeper.offer(s.photo, frame: fused, sharp: s.sharp, distance: middle ?? 1, encode: s.encode) }
                 fused += 1
                 waiting.formUnion(volume.takeChanges())
                 if fused % 3 == 0 { refresh() }
@@ -173,6 +201,17 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
         }
         report(pose, middle: middle, hint: next)
         stage.show(points: raw, toWorld: Pose(toWorld), correction: tracker.correction, range: recipe.range)
+    }
+
+    /// Remembers a frame. A long scan keeps every second one, then every fourth, so memory stays bounded.
+    private func store(_ f: DepthFrame) {
+        guard fused % storeEvery == 0 || keeper.kept.last?.frame == fused else { return }
+        stored.append(StoredFrame(f, id: fused))
+        if stored.count > 640 {
+            storeEvery *= 2
+            let needed = Set(keeper.kept.map(\.frame))
+            stored.removeAll { $0.id % storeEvery != 0 && !needed.contains($0.id) }
+        }
     }
 
     /// Fixes the space around the subject from the first frame that shows it.
@@ -240,28 +279,59 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
     func finish(step: @escaping (Int, Mesh?) -> Void) async -> Result? {
         await close()
         return await withCheckedContinuation { done in
-            work.async {
-                func say(_ n: Int, _ m: Mesh?) { DispatchQueue.main.async { step(n, m) } }
-                say(0, nil)
-                let v = self.volume, voxel = self.recipe.voxel
-                // Keep only what several frames agree on; with few frames, be content with less.
-                var m = v.surface(minWeight: v.frames > 60 ? 1.5 : 0.5)
-                guard m.triangleCount > 100 else { done.resume(returning: nil); return }
-                say(1, m)
-                let onFloor = self.recipe.reach != nil && !self.face
-                if onFloor, let g = self.ground { m = m.withoutFloor(at: g, band: max(0.012, voxel * 1.6)) }
-                m.removeCrumbs(share: self.recipe.reach == nil ? 0.004 : 0.08)
-                m.smooth(passes: self.recipe.smoothing)
-                say(2, m)
-                m.mend(widest: voxel * 12)
-                if m.triangleCount > 500_000 { m = m.simplified(to: 500_000) }
-                say(3, m)
-                guard !m.isEmpty else { done.resume(returning: nil); return }
-                let b = m.bounds, floor = onFloor ? (self.ground ?? b.min.y) : b.min.y
-                m = m.transformed(offset: Vec3(-b.center.x, -floor, -b.center.z))
-                done.resume(returning: Result(mesh: m, hasFloor: onFloor && self.ground != nil))
-            }
+            work.async { done.resume(returning: self.build(step: step)) }
         }
+    }
+
+    private func build(step: @escaping (Int, Mesh?) -> Void) -> Result? {
+        func say(_ n: Int, _ m: Mesh?) { DispatchQueue.main.async { step(n, m) } }
+        let r = recipe
+        keeper.close()
+        guard fused > 0 else { return nil }
+        say(0, volume.surface(minWeight: 0.6))
+        let ground = self.ground, region = self.region, onFloor = r.reach != nil && !face
+        volume = Volume(voxel: r.voxel) // the live grid has done its work; free its memory
+        var v = Polish.run(&stored, coarse: r.voxel, fine: r.fine, region: region)
+        // Keep only what several frames agree on; with few frames, be content with less.
+        var m = v.surface(minWeight: stored.count > 60 ? 1.2 : 0.4)
+        v = Volume(voxel: r.voxel)
+        guard m.triangleCount > 100 else { return nil }
+
+        say(1, nil)
+        if onFloor, let g = ground { m = m.withoutFloor(at: g, band: max(0.012, r.voxel * 1.6)) }
+        m.removeCrumbs(share: r.reach == nil ? 0.004 : 0.08)
+        m.smooth(passes: r.smoothing)
+        m.mend(widest: r.voxel * 12)
+        if m.triangleCount > 900_000 { m = m.simplified(to: 900_000) }
+        guard !m.isEmpty else { return nil }
+
+        say(2, m)
+        // The photos follow their depth frames' improved positions, then line up with each other to the pixel.
+        let poses = Dictionary(stored.map { ($0.id, $0.pose) }, uniquingKeysWith: { a, _ in a }), slack = max(0.006, r.voxel)
+        var kept = keeper.kept.filter { FileManager.default.fileExists(atPath: keeper.folder.appending(path: $0.file).path) }
+        for i in kept.indices { if let p = poses[kept[i].frame] { kept[i].photo.pose = p } }
+        if kept.count > 5 {
+            let folder = keeper.folder, files = kept.map(\.file), width = kept.count <= 50 ? 1920 : kept.count <= 90 ? 1440 : 1080
+            var photos = kept.map(\.photo)
+            Align.run(&photos, on: m, slack: slack) { Studio.pixels(folder.appending(path: files[$0]), width: 960) }
+            for pass in 0..<2 {
+                let fine: Float = pass == 0 ? 1 : 0.5
+                m = Relief.carve(m, photos: photos, load: { Studio.pixels(folder.appending(path: files[$0]), width: width) }, reach: r.relief * fine, spacing: r.pixel * (pass == 0 ? 1.3 : 1) * Float(1920 / width), slack: slack).mesh
+                if pass == 0 { Align.run(&photos, on: m, slack: slack, load: { Studio.pixels(folder.appending(path: files[$0]), width: 960) }, iterations: 10) }
+            }
+            for i in kept.indices { kept[i].photo = photos[i] }
+        }
+
+        say(3, m)
+        m = m.simplified(to: r.budget)
+        let b = m.bounds, floor = onFloor ? (ground ?? b.min.y) : b.min.y, shift = Vec3(-b.center.x, -floor, -b.center.z)
+        m = m.transformed(offset: shift)
+        for i in kept.indices { kept[i].photo.pose.t += shift }
+        for i in stored.indices { stored[i].pose.t += shift }
+        let model = Studio.paint(m, kept, folder: keeper.folder, slack: slack) ?? Model(mesh: m)
+        let frames = StoredFrame.pack(stored)
+        stored = []
+        return Result(model: model, hasFloor: onFloor && ground != nil, photos: kept, folder: keeper.folder, frames: frames)
     }
 }
 
@@ -293,10 +363,32 @@ extension ScanSession {
             }
             stage.camera(pose)
             i += 1
-            take(f, toWorld: matrix_identity_float4x4, lost: false, time: Double(i) * 0.1)
+            take(f, shot: i % 2 == 0 ? picture(pose, mesh, rays) : nil, toWorld: matrix_identity_float4x4, lost: false, time: Double(i) * 0.1)
             work.asyncAfter(deadline: .now() + 0.02) { next() }
         }
         work.async { next() }
+    }
+
+    /// What the camera would have seen of the sample model.
+    private func picture(_ pose: Pose, _ m: Mesh, _ rays: RayCaster) -> Shot {
+        let w = 480, h = 640, f: Float = 500, photo = Photo(width: w, height: h, fx: f, fy: f, cx: Float(w) / 2 - 0.5, cy: Float(h) / 2 - 0.5, pose: pose)
+        return Shot(photo: photo, sharp: 1) {
+            var rgba = [UInt8](repeating: 120, count: w * h * 4)
+            rgba.withUnsafeMutableBufferPointer { out in
+                let out = out.baseAddress!
+                DispatchQueue.concurrentPerform(iterations: h) { v in
+                    for u in 0..<w {
+                        let d = pose.rotate(Vec3((Float(u) - Float(w) / 2 + 0.5) / f, -(Float(v) - Float(h) / 2 + 0.5) / f, -1))
+                        guard let hit = rays.spot(pose.t, normalize(d)) else { continue }
+                        let (a, b, c) = m.triangle(hit.triangle), k = SIMD3<Float>(m.colors[a]) * (1 - hit.u - hit.v) + SIMD3<Float>(m.colors[b]) * hit.u + SIMD3<Float>(m.colors[c]) * hit.v
+                        for n in 0..<3 { out[(v * w + u) * 4 + n] = UInt8(max(0, min(255, k[n]))) }
+                    }
+                }
+            }
+            guard let p = CGDataProvider(data: Data(rgba) as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let im = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: p, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
+            return UIImage(cgImage: im).jpegData(compressionQuality: 0.92)
+        }
     }
 }
 #endif

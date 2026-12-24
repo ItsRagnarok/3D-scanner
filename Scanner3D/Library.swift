@@ -33,24 +33,58 @@ final class Library: ObservableObject {
 
     private func folder(_ s: Scan) -> URL { root.appending(path: s.id.uuidString) }
 
-    func mesh(_ s: Scan) async -> Mesh? {
-        let url = folder(s).appending(path: "mesh.s3d")
-        return await Task.detached(priority: .userInitiated) { (try? Data(contentsOf: url)).flatMap(Mesh.init(encoded:)) }.value
+    func model(_ s: Scan) async -> Model? {
+        let dir = folder(s)
+        return await Task.detached(priority: .userInitiated) {
+            guard let mesh = (try? Data(contentsOf: dir.appending(path: "mesh.s3d"))).flatMap(Mesh.init(encoded:)) else { return nil }
+            var m = Model(mesh: mesh)
+            if let uv = try? Data(contentsOf: dir.appending(path: "skin.uv")), uv.count == mesh.indices.count * 8, let jpeg = try? Data(contentsOf: dir.appending(path: "skin.jpg")) {
+                m.uv = [SIMD2<Float>](unsafeUninitializedCapacity: mesh.indices.count) { out, n in _ = uv.copyBytes(to: UnsafeMutableRawBufferPointer(out)); n = mesh.indices.count }
+                m.picture = jpeg
+            }
+            return m
+        }.value
+    }
+
+    /// The photos of a scan, for painting it again.
+    func album(_ s: Scan) -> Album { Album(folder: folder(s).appending(path: "photos"), slack: max(0.006, s.voxel)) }
+
+    /// Everything the sensors gave, in one zip, for finding out why a scan went wrong.
+    func raw(_ s: Scan) async throws -> URL {
+        let dir = folder(s), album = album(s), to = FileManager.default.temporaryDirectory.appending(path: Files.safe(s.title) + "-brut.zip")
+        return try await Task.detached(priority: .userInitiated) {
+            var files = ["scan.json", "frames.bin", "mesh.s3d"].compactMap { n in (try? Data(contentsOf: dir.appending(path: n))).map { (n, $0) } }
+            for n in ["photos.json"] + album.photos.map(\.file) { if let d = try? Data(contentsOf: album.folder.appending(path: n)) { files.append(("photos/" + n, d)) } }
+            try Export.bundle(files).write(to: to, options: .atomic)
+            return to
+        }.value
     }
 
     func picture(_ s: Scan) -> UIImage? { UIImage(contentsOfFile: folder(s).appending(path: "picture.png").path) }
 
     /// Adds a scan, or replaces the one with the same id.
-    func save(_ s: Scan, mesh: Mesh?) async throws {
-        let dir = folder(s)
+    func save(_ s: Scan, model: Model? = nil, sources: (photos: [KeptPhoto], folder: URL, frames: Data)? = nil) async throws {
+        let dir = folder(s), subject = s.subject
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if let mesh {
-            let subject = s.subject
-            try await Task.detached(priority: .userInitiated) {
-                try mesh.encoded().write(to: dir.appending(path: "mesh.s3d"), options: .atomic)
-                try Snapshot.png(mesh, subject: subject)?.write(to: dir.appending(path: "picture.png"), options: .atomic)
-            }.value
-        }
+        try await Task.detached(priority: .userInitiated) {
+            let fm = FileManager.default
+            if let model {
+                try model.mesh.encoded().write(to: dir.appending(path: "mesh.s3d"), options: .atomic)
+                let uv = dir.appending(path: "skin.uv"), jpg = dir.appending(path: "skin.jpg")
+                if model.isPainted {
+                    try model.uv.withUnsafeBytes { Data($0) }.write(to: uv, options: .atomic)
+                    try model.picture!.write(to: jpg, options: .atomic)
+                } else { try? fm.removeItem(at: uv); try? fm.removeItem(at: jpg) }
+                try Snapshot.png(model, subject: subject)?.write(to: dir.appending(path: "picture.png"), options: .atomic)
+            }
+            if let sources {
+                let to = dir.appending(path: "photos")
+                try? fm.removeItem(at: to)
+                try fm.moveItem(at: sources.folder, to: to)
+                try JSONEncoder().encode(sources.photos).write(to: to.appending(path: "photos.json"))
+                try sources.frames.write(to: dir.appending(path: "frames.bin"))
+            }
+        }.value
         try JSONEncoder().encode(s).write(to: dir.appending(path: "scan.json"), options: .atomic)
         if let i = scans.firstIndex(where: { $0.id == s.id }) { scans[i] = s } else { scans.insert(s, at: 0) }
     }
@@ -59,4 +93,14 @@ final class Library: ObservableObject {
         try? FileManager.default.removeItem(at: folder(s))
         scans.removeAll { $0.id == s.id }
     }
+}
+
+/// The photos that belong to a scan.
+struct Album {
+    let folder: URL
+    let slack: Float
+    var photos: [KeptPhoto] { (try? Data(contentsOf: folder.appending(path: "photos.json"))).flatMap { try? JSONDecoder().decode([KeptPhoto].self, from: $0) } ?? [] }
+
+    /// Paints a changed mesh again; without photos it keeps its vertex colours.
+    func paint(_ m: Mesh, side: Int = 4096) -> Model { Studio.paint(m, photos, folder: folder, slack: slack, side: side) ?? Model(mesh: m) }
 }

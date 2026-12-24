@@ -5,7 +5,10 @@ struct ModelScreen: View {
     @EnvironmentObject private var library: Library
     @Binding var path: [Route]
     @State private var scan: Scan
-    @State private var mesh: Mesh?
+    @State private var model: Model?
+    @State private var painting = false
+    @State private var raw: URL?
+    @State private var packing = false
     @State private var stage = ModelStage()
     @State private var look = Look.color
     @State private var tool: Tool?
@@ -20,8 +23,9 @@ struct ModelScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                if mesh == nil { ProgressView().controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity) }
+                if model == nil { ProgressView().controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity) }
                 else { ModelCanvas(stage: stage, pitch: scan.subject.pitch) }
+                if painting || packing { ProgressView(painting ? "Pun culorile din nou…" : "Adun datele…").padding(18).background(RoundedRectangle(cornerRadius: 20).fill(.white)) }
             }
             Panel(spacing: 14) {
                 Choice(options: Look.allCases.map { ($0, $0.name) }, value: $look)
@@ -33,7 +37,7 @@ struct ModelScreen: View {
                 }
                 Button(scan.purpose == .print ? "Pregătește printul 3D" : "Exportă") { tool = scan.purpose == .print ? .print : .export }.buttonStyle(MainButton())
             }
-            .disabled(mesh == nil)
+            .disabled(model == nil || painting)
         }
         .background((look.isDark ? Color.ink : scan.subject.color).ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
@@ -44,6 +48,10 @@ struct ModelScreen: View {
                     Picker("Scop", selection: $scan.purpose) { ForEach(Purpose.allCases) { Text($0.name).tag($0) } }
                     Button("Redenumește", systemImage: "pencil") { title = scan.title; renaming = true }
                     Button("Exportă alt fișier", systemImage: "square.and.arrow.up") { tool = .export }
+                    Button("Trimite datele brute", systemImage: "waveform.path.ecg") {
+                        packing = true
+                        Task { raw = try? await library.raw(scan); packing = false }
+                    }
                 } label: { Label("Mai multe", systemImage: "ellipsis") }
             }
         }
@@ -53,9 +61,9 @@ struct ModelScreen: View {
         .tint(look.isDark ? .white : .ink)
         .statusBarHidden(look.isDark)
         .task {
-            guard mesh == nil else { return }
-            mesh = await library.mesh(scan)
-            missing = mesh == nil
+            guard model == nil else { return }
+            model = await library.model(scan)
+            missing = model == nil
             redraw()
             #if targetEnvironment(simulator)
             tool = Tool(rawValue: Demo.screen)
@@ -63,33 +71,43 @@ struct ModelScreen: View {
             #endif
         }
         .onChange(of: look) { redraw() }
-        .onChange(of: scan.purpose) { Task { try? await library.save(scan, mesh: nil) } }
+        .onChange(of: scan.purpose) { Task { try? await library.save(scan) } }
+        .sheet(item: $raw) { ShareSheet(url: $0).presentationDetents([.medium, .large]) }
         .alert("Nume", isPresented: $renaming) {
             TextField("Nume", text: $title)
-            Button("Salvează") { if !title.trimmingCharacters(in: .whitespaces).isEmpty { scan.title = title; Task { try? await library.save(scan, mesh: nil) } } }
+            Button("Salvează") { if !title.trimmingCharacters(in: .whitespaces).isEmpty { scan.title = title; Task { try? await library.save(scan) } } }
             Button("Renunță", role: .cancel) {}
         }
         .alert("Modelul nu se poate deschide", isPresented: $missing) { Button("Înapoi") { path.removeAll() } } message: { Text("Fișierul lipsește sau e stricat.") }
         .fullScreenCover(item: $tool) { t in
-            if let mesh {
+            if let model {
+                let mesh = model.mesh
                 switch t {
                 case .measure: MeasureScreen(scan: scan, mesh: mesh)
                 case .edit: EditScreen(scan: scan, mesh: mesh) { m in
-                    self.mesh = m
+                    self.model = Model(mesh: m)
                     scan.size = m.bounds.size
                     redraw()
-                    Task { try? await library.save(scan, mesh: m) }
+                    painting = true
+                    let album = library.album(scan)
+                    Task {
+                        let p = await Task.detached(priority: .userInitiated) { album.paint(m) }.value
+                        self.model = p
+                        painting = false
+                        redraw()
+                        try? await library.save(scan, model: p)
+                    }
                 }
                 case .plan: PlanScreen(scan: scan, mesh: mesh)
-                case .ar: ARScreen(scan: scan, mesh: mesh)
+                case .ar: ARScreen(scan: scan, model: model)
                 case .print: PrintScreen(scan: scan, mesh: mesh)
-                case .export: ExportScreen(scan: scan, mesh: mesh)
+                case .export: ExportScreen(scan: scan, mesh: mesh, model: model, album: library.album(scan))
                 }
             }
         }
     }
 
-    private func redraw() { if let mesh { stage.show(mesh, look: look, inside: scan.subject == .room) } }
+    private func redraw() { if let model { stage.show(model, look: look, inside: scan.subject == .room) } }
 
     private func button(_ name: String, _ icon: String, _ t: Tool) -> some View {
         Button { tool = t } label: {
@@ -122,4 +140,10 @@ struct ToolFrame<Top: View, Bottom: View>: View {
         .foregroundStyle(Color.ink)
         .background(color.ignoresSafeArea())
     }
+}
+
+struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: [url], applicationActivities: nil) }
+    func updateUIViewController(_ c: UIActivityViewController, context: Context) {}
 }

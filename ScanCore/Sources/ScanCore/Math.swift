@@ -13,7 +13,7 @@ public typealias Vec3 = SIMD3<Float>
 }
 
 /// Rigid transform, stored as the three axes and the position.
-public struct Pose: Sendable {
+public struct Pose: Sendable, Codable {
     public var x, y, z, t: Vec3
 
     public init(x: Vec3 = Vec3(1, 0, 0), y: Vec3 = Vec3(0, 1, 0), z: Vec3 = Vec3(0, 0, 1), t: Vec3 = .zero) {

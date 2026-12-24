@@ -180,8 +180,8 @@ struct CaptureScreen: View {
                 return
             }
             let f = Date().formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "ro_RO")))
-            let scan = Scan(title: "\(session.face ? "Față" : subject.name), \(f)", subject: subject, purpose: purpose, size: r.mesh.bounds.size, voxel: session.recipe.voxel, hasFloor: r.hasFloor)
-            do { try await library.save(scan, mesh: r.mesh); done(scan) } catch { problem = "Nu am putut salva modelul: \(error.localizedDescription)" }
+            let scan = Scan(title: "\(session.face ? "Față" : subject.name), \(f)", subject: subject, purpose: purpose, size: r.model.mesh.bounds.size, voxel: session.recipe.voxel, hasFloor: r.hasFloor)
+            do { try await library.save(scan, model: r.model, sources: (r.photos, r.folder, r.frames)); done(scan) } catch { problem = "Nu am putut salva modelul: \(error.localizedDescription)" }
         }
     }
 }
@@ -191,14 +191,14 @@ private struct ProcessView: View {
     let step: Int
     let mesh: Mesh?
     @State private var stage = ModelStage()
-    private let names = ["Adun norul de puncte", "Curăț și netezesc", "Închid găurile mici", "Pun culorile și salvez"]
+    private let names = ["Aliniez cadrele LiDAR", "Curăț forma", "Scot relieful fin", "Pun culorile"]
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
                 if mesh == nil { ProgressView().controlSize(.large) } else { ModelCanvas(stage: stage, pitch: subject.pitch) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onChange(of: step) { if let mesh { stage.show(mesh, look: [.points, .wire, .clay, .color][min(step, 3)], inside: subject == .room) } }
+            .onChange(of: step) { if let mesh { stage.show(mesh, look: [.points, .clay, .wire, .clay][min(step, 3)], inside: subject == .room) } }
             Panel(spacing: 18) {
                 Text("Construiesc modelul").font(.title.bold())
                 ProgressView(value: Double(step) + 0.5, total: Double(names.count)).tint(.ink)
@@ -209,7 +209,7 @@ private struct ProcessView: View {
                     }
                     .foregroundStyle(i <= step ? Color.ink : Color(hex: 0x6A6C74))
                 }
-                Text("Totul se calculează pe telefon. Nimic nu pleacă în cloud.").font(.footnote).foregroundStyle(Color.quiet)
+                Text("Durează cam un minut. Totul se calculează pe telefon.").font(.footnote).foregroundStyle(Color.quiet)
             }
         }
         .foregroundStyle(Color.ink)

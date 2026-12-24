@@ -224,14 +224,15 @@ struct PlanScreen: View {
 
 struct ARScreen: View {
     let scan: Scan
-    let mesh: Mesh
+    let model: Model
+    private var mesh: Mesh { model.mesh }
     @State private var stage = ModelStage()
     @State private var scale: Float
     @State private var file: URL?
     @State private var busy = false
     @State private var problem: String?
 
-    init(scan: Scan, mesh: Mesh) { self.scan = scan; self.mesh = mesh; _scale = State(initialValue: 1 / scan.subject.scales[1]) }
+    init(scan: Scan, model: Model) { self.scan = scan; self.model = model; _scale = State(initialValue: 1 / scan.subject.scales[1]) }
 
     var body: some View {
         ToolFrame(title: "În AR", color: scan.subject.color) {
@@ -245,16 +246,16 @@ struct ARScreen: View {
             }
             Button { open() } label: { if busy { ProgressView().tint(.white) } else { Text("Pune-l în cameră") } }.buttonStyle(MainButton()).disabled(busy)
         }
-        .onAppear { stage.show(mesh, look: .color, inside: scan.subject == .room) }
+        .onAppear { stage.show(model, look: .color, inside: scan.subject == .room) }
         .fullScreenCover(item: $file) { ARPreview(url: $0).ignoresSafeArea() }
         .alert("Nu a mers", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) { Button("Am înțeles") {} } message: { Text(problem ?? "") }
     }
 
     private func open() {
         busy = true
-        let m = mesh, k = scale, name = Files.safe(scan.title)
+        let m = model, k = scale, name = Files.safe(scan.title)
         Task {
-            do { file = try await Task.detached(priority: .userInitiated) { try Files.usdz(m.simplified(to: 150_000).transformed(scale: k), name: name) }.value } catch { problem = error.localizedDescription }
+            do { file = try await Task.detached(priority: .userInitiated) { var c = m.isPainted ? m : Model(mesh: m.mesh.simplified(to: 150_000)); c.mesh = c.mesh.transformed(scale: k); return try Files.usdz(c, name: name) }.value } catch { problem = error.localizedDescription }
             busy = false
         }
     }

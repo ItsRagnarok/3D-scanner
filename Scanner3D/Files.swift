@@ -6,9 +6,19 @@ import ScanCore
 enum Files {
     struct Failure: LocalizedError { var errorDescription: String? { "Fișierul nu s-a putut scrie. Verifică spațiul liber de pe telefon." } }
 
-    static func make(_ kind: FileKind, _ mesh: Mesh, scan: Scan, triangles: Int, cuts: [Side: Double]) throws -> URL {
+    static func make(_ kind: FileKind, _ mesh: Mesh, scan: Scan, triangles: Int, cuts: [Side: Double], painted: Model? = nil, album: Album? = nil) throws -> URL {
         let name = safe(scan.title)
-        if kind == .usdz { return try usdz(mesh.simplified(to: min(triangles, 250_000)), name: name) }
+        if [.usdz, .glb, .obj].contains(kind), let painted, painted.isPainted {
+            // A lighter mesh needs its picture made anew; the full one has it already.
+            let m = triangles < mesh.triangleCount ? album?.paint(mesh.simplified(to: triangles), side: 2048) ?? painted : painted
+            if m.isPainted, let jpeg = m.picture {
+                if kind == .usdz { return try usdz(m, name: name) }
+                let url = try folder().appending(path: name + (kind == .glb ? ".glb" : "-obj.zip"))
+                try (kind == .glb ? Export.glb(m.mesh, uv: m.uv, jpeg: jpeg) : Export.objWithPicture(m.mesh, uv: m.uv, jpeg: jpeg, name: name)).write(to: url, options: .atomic)
+                return url
+            }
+        }
+        if kind == .usdz { return try usdz(Model(mesh: mesh.simplified(to: min(triangles, 250_000))), name: name) }
         let data: Data
         if kind.isDrawing {
             let views = [Side.top, .front, .side].map { Drawing.Cut(mesh: mesh, side: $0, share: cuts[$0] ?? Drawing.start($0)) }
@@ -31,15 +41,16 @@ enum Files {
     }
 
     /// USDZ through SceneKit, with the colours as a texture, because AR Quick Look ignores vertex colours.
-    static func usdz(_ m: Mesh, name: String) throws -> URL {
-        let a = m.colors.count == m.positions.count ? m.atlas() : nil, n = m.normals()
+    static func usdz(_ model: Model, name: String) throws -> URL {
+        let m = model.mesh, n = m.normals(), a = model.isPainted || m.colors.count != m.positions.count ? nil : m.atlas()
+        let uv = model.isPainted ? model.uv : a?.uv, picture = model.isPainted ? model.picture.flatMap(UIImage.init(data:)) : a.flatMap { Studio.image($0.rgba, side: $0.side) }
         let s: [SCNGeometrySource] = [.vectors(m.indices.map { m.positions[Int($0)] }, .vertex), .vectors(m.indices.map { n[Int($0)] }, .normal)]
-            + (a.map { a in [SCNGeometrySource(textureCoordinates: a.uv.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) })] } ?? [])
+            + (uv.map { uv in [SCNGeometrySource(textureCoordinates: uv.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) })] } ?? [])
         let e = SCNGeometryElement(indices: (0..<UInt32(m.indices.count)).map { $0 }, primitiveType: .triangles), g = SCNGeometry(sources: s, elements: [e]), mat = SCNMaterial()
         mat.lightingModel = .physicallyBased
         mat.roughness.contents = NSNumber(value: 0.9); mat.metalness.contents = NSNumber(value: 0)
         mat.isDoubleSided = true
-        if let a, let image = image(a) { mat.diffuse.contents = image; mat.diffuse.mipFilter = .none } else { mat.diffuse.contents = UIColor(white: 0.8, alpha: 1) }
+        if let picture { mat.diffuse.contents = picture; mat.diffuse.mipFilter = .linear } else { mat.diffuse.contents = UIColor(white: 0.8, alpha: 1) }
         g.materials = [mat]
         let scene = SCNScene(), node = SCNNode(geometry: g)
         node.name = "Scan"
@@ -47,11 +58,6 @@ enum Files {
         let url = try folder().appending(path: name + ".usdz")
         guard scene.write(to: url, options: nil, delegate: nil, progressHandler: nil) else { throw Failure() }
         return url
-    }
-
-    private static func image(_ a: Atlas) -> UIImage? {
-        guard let p = CGDataProvider(data: Data(a.rgba) as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-        return CGImage(width: a.side, height: a.side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: a.side * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: p, decode: nil, shouldInterpolate: false, intent: .defaultIntent).map(UIImage.init(cgImage:))
     }
 
     private static func folder() throws -> URL {

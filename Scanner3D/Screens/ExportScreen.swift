@@ -6,6 +6,8 @@ struct ExportScreen: View {
     let mesh: Mesh
     let kinds: [FileKind]
     let cuts: [Side: Double]
+    let model: Model?
+    let album: Album?
     @Environment(\.dismiss) private var dismiss
     @State private var kind: FileKind
     @State private var detail = 1
@@ -13,7 +15,8 @@ struct ExportScreen: View {
     @State private var made: (url: URL, size: String)?
     @State private var problem: String?
 
-    init(scan: Scan, mesh: Mesh, only: [FileKind]? = nil, cuts: [Side: Double] = [:]) {
+    init(scan: Scan, mesh: Mesh, model: Model? = nil, album: Album? = nil, only: [FileKind]? = nil, cuts: [Side: Double] = [:]) {
+        self.model = model; self.album = album
         self.scan = scan; self.mesh = mesh; self.cuts = cuts
         kinds = only ?? scan.purpose.formats
         _kind = State(initialValue: kinds[0])
@@ -71,10 +74,10 @@ struct ExportScreen: View {
 
     private func make() {
         busy = true
-        let m = mesh, k = kind, s = scan, n = budget, c = cuts
+        let m = mesh, k = kind, s = scan, n = budget, c = cuts, painted = model, photos = album
         Task {
             do {
-                let url = try await Task.detached(priority: .userInitiated) { try Files.make(k, m, scan: s, triangles: n, cuts: c) }.value
+                let url = try await Task.detached(priority: .userInitiated) { try Files.make(k, m, scan: s, triangles: n, cuts: c, painted: painted, album: photos) }.value
                 let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 made = (url, Files.size(bytes))
             } catch { problem = error.localizedDescription }

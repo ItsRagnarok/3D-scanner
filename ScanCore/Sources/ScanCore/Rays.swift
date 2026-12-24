@@ -34,8 +34,12 @@ public final class RayCaster {
     }
 
     /// Distance to the first surface along a unit direction. With `leaving`, only surfaces seen from behind count.
-    public func hit(_ o: Vec3, _ d: Vec3, leaving: Bool = false) -> Float? {
+    public func hit(_ o: Vec3, _ d: Vec3, leaving: Bool = false) -> Float? { spot(o, d, leaving: leaving)?.distance }
+
+    /// The same, with the triangle and the place inside it.
+    public func spot(_ o: Vec3, _ d: Vec3, leaving: Bool = false) -> (distance: Float, triangle: Int, u: Float, v: Float)? {
         guard !nodes.isEmpty else { return nil }
+        var found = (0, Float(0), Float(0))
         let inv = Vec3(1 / d.x, 1 / d.y, 1 / d.z)
         var best = Float.infinity, stack: [Int32] = [0]
         while let k = stack.popLast() {
@@ -51,10 +55,10 @@ public final class RayCaster {
                 let q = cross(s, e1), v = dot(d, q)
                 if v < 0 || u + v > 1 { continue }
                 let t = dot(e2, q)
-                if t > 1e-7, t < best { best = t }
+                if t > 1e-7, t < best { best = t; found = (Int(order[Int(i)]), u, v) }
             }
         }
-        return best.isFinite ? best : nil
+        return best.isFinite ? (best, found.0, found.1, found.2) : nil
     }
 }
 

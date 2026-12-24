@@ -132,6 +132,43 @@ public enum Export {
         return out.data
     }
 
+    /// glTF binary with the picture inside; `jpeg` is the skin's image.
+    public static func glb(_ m: Mesh, uv: [SIMD2<Float>], jpeg: Data) -> Data {
+        var bin = Bytes()
+        let n = m.normals(), count = m.indices.count
+        for i in m.indices { bin.vec(m.positions[Int(i)]) }
+        for i in m.indices { bin.vec(n[Int(i)]) }
+        for t in uv { bin.f32(t.x); bin.f32(t.y) }
+        let image = bin.data.count
+        bin.data.append(jpeg)
+        while bin.data.count % 4 != 0 { bin.u8(0) }
+        let b = m.bounds, total = bin.data.count
+        func arr(_ p: Vec3) -> String { "[\(p.x),\(p.y),\(p.z)]" }
+        var json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"3D Scanner\"},\"extensionsUsed\":[\"KHR_materials_unlit\"],\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0,\"name\":\"Scan\"}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"material\":0}]}],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0},\"metallicFactor\":0,\"roughnessFactor\":0.9},\"doubleSided\":true,\"extensions\":{\"KHR_materials_unlit\":{}}}],\"textures\":[{\"source\":0,\"sampler\":0}],\"samplers\":[{\"magFilter\":9729,\"minFilter\":9729,\"wrapS\":33071,\"wrapT\":33071}],\"images\":[{\"bufferView\":3,\"mimeType\":\"image/jpeg\"}],"
+        json += "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":\(count),\"type\":\"VEC3\",\"min\":\(arr(b.min)),\"max\":\(arr(b.max))},{\"bufferView\":1,\"componentType\":5126,\"count\":\(count),\"type\":\"VEC3\"},{\"bufferView\":2,\"componentType\":5126,\"count\":\(count),\"type\":\"VEC2\"}],"
+        json += "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":\(count * 12),\"target\":34962},{\"buffer\":0,\"byteOffset\":\(count * 12),\"byteLength\":\(count * 12),\"target\":34962},{\"buffer\":0,\"byteOffset\":\(count * 24),\"byteLength\":\(count * 8),\"target\":34962},{\"buffer\":0,\"byteOffset\":\(image),\"byteLength\":\(jpeg.count)}],\"buffers\":[{\"byteLength\":\(total)}]}"
+        while json.utf8.count % 4 != 0 { json += " " }
+        var out = Bytes()
+        out.text("glTF"); out.u32(2); out.u32(UInt32(28 + json.utf8.count + total))
+        out.u32(UInt32(json.utf8.count)); out.text("JSON"); out.text(json)
+        out.u32(UInt32(total)); out.text("BIN\0"); out.data.append(bin.data)
+        return out.data
+    }
+
+    /// Zip with the OBJ, its material and its picture.
+    public static func objWithPicture(_ m: Mesh, uv: [SIMD2<Float>], jpeg: Data, name: String) -> Data {
+        var s = "# 3D Scanner, unit: m\nmtllib \(name).mtl\no Scan\nusemtl scan\n"
+        for p in m.positions { s += "v " + number(p.x, 5) + " " + number(p.y, 5) + " " + number(p.z, 5) + "\n" }
+        for t in uv { s += "vt " + number(t.x, 6) + " " + number(1 - t.y, 6) + "\n" }
+        for n in m.normals() { s += "vn " + number(n.x, 3) + " " + number(n.y, 3) + " " + number(n.z, 3) + "\n" }
+        for t in 0..<m.triangleCount { let (a, b, c) = m.triangle(t), k = t * 3; s += "f \(a + 1)/\(k + 1)/\(a + 1) \(b + 1)/\(k + 2)/\(b + 1) \(c + 1)/\(k + 3)/\(c + 1)\n" }
+        let mtl = "newmtl scan\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nillum 1\nmap_Kd \(name).jpg\n"
+        return Zip.store([(name + ".obj", Data(s.utf8)), (name + ".mtl", Data(mtl.utf8)), (name + ".jpg", jpeg)])
+    }
+
+    /// Any files in one zip, uncompressed.
+    public static func bundle(_ files: [(String, Data)]) -> Data { Zip.store(files) }
+
     /// DXF drawing (R12, opens everywhere) in millimetres: section lines, and overall dimensions as lines with text.
     public static func dxf(_ views: [(name: String, outlines: [Outline], size: SIMD2<Float>, origin: SIMD2<Float>)]) -> Data {
         var s = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n2\n0\nLAYER\n2\nSECTIUNE\n70\n0\n62\n7\n6\nCONTINUOUS\n0\nLAYER\n2\nCOTE\n70\n0\n62\n5\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n"
