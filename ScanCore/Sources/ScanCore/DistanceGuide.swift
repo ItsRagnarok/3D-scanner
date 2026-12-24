@@ -94,3 +94,29 @@ extension DepthFrame {
         return d[d.count / 4]
     }
 }
+
+extension DepthFrame {
+    /// Whether the subject fits in the picture above and below, or runs off its edge. Nil when it is hardly in the picture at all.
+    /// Works however the phone is turned.
+    public func fits(_ region: Region) -> (above: Bool, below: Bool)? {
+        func inside(_ u: Int, _ v: Int) -> Bool {
+            let z = depth[v * width + u]
+            guard z > 0 else { return false }
+            let p = pose.apply(cameraPoint(u, v, z))
+            return region.contains(p) && p.y > region.bottom + 0.06 // the floor around it does not count
+        }
+        var seen = 0
+        let step = max(1, width / 48)
+        for v in stride(from: step, to: height, by: step) { for u in stride(from: step, to: width, by: step) where inside(u, v) { seen += 1 } }
+        guard seen > 25 else { return nil }
+        var above = 0, below = 0
+        func edge(_ u: Int, _ v: Int) {
+            guard inside(u, v) else { return }
+            let out = normalize(pose.rotate(Vec3((Float(u) - cx) / fx, -(Float(v) - cy) / fy, 0))).y
+            if out > 0.5 { above += 1 } else if out < -0.5 { below += 1 }
+        }
+        for u in stride(from: 2, to: width - 2, by: 2) { edge(u, 2); edge(u, height - 3) }
+        for v in stride(from: 2, to: height - 2, by: 2) { edge(2, v); edge(width - 3, v) }
+        return (above < 3, below < 3)
+    }
+}

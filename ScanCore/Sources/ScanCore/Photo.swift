@@ -129,6 +129,15 @@ struct DepthMap: Sendable {
         z = out
     }
 
+    /// True when the camera sees the surface at this spot at the expected depth, neither nearer nor farther.
+    @inline(__always) func touches(_ p: Vec3, slack: Float) -> Bool {
+        let q = photo.project(p)
+        guard q.z > 0.05 else { return false }
+        let x = Int(q.x.rounded()), y = Int(q.y.rounded())
+        guard x >= 0, y >= 0, x < photo.width, y < photo.height else { return false }
+        return z.withUnsafeBufferPointer { abs($0[y * photo.width + x] - q.z) < slack }
+    }
+
     /// True when the point is on the surface that the camera sees, and not at the edge of something nearer.
     @inline(__always) func sees(_ p: Vec3, slack: Float) -> Bool {
         let q = photo.project(p)

@@ -8,7 +8,7 @@ import ScanCore
 final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @unchecked Sendable {
     enum Phase { case aiming, scanning, paused }
     enum Trouble: Equatable { case noCamera, noSensor, failed(String) }
-    enum Hint { case aim, go, floor, dark, slower, closer, farther, lost, faceLost, full, nearly, done }
+    enum Hint { case aim, go, floor, dark, up, down, slower, closer, farther, lost, faceLost, full, nearly, done }
 
     struct Result { var model: Model; var hasFloor: Bool; var photos: [KeptPhoto]; var folder: URL; var frames: Data }
 
@@ -19,6 +19,9 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
 
     @Published private(set) var phase = Phase.aiming
     @Published private(set) var covered = [Bool](repeating: false, count: sectors)
+    /// Directions from which the top and the bottom of the subject were in the picture; a person does not fit in it from close by.
+    @Published private(set) var tops = [Bool](repeating: false, count: 12)
+    @Published private(set) var bottoms = [Bool](repeating: false, count: 12)
     /// Where the phone is on the coverage ring, in radians.
     @Published private(set) var heading: Float = 0
     /// How far the subject is, and whether that is right.
@@ -134,7 +137,8 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
     var progress: Double? {
         guard subject != .building else { return nil }
         if face { return Double(Self.faceSectors.filter { covered[$0] }.count) / Double(Self.faceSectors.count) }
-        return Double(covered.filter { $0 }.count) / Double(Self.sectors)
+        guard recipe.reach != nil else { return Double(covered.filter { $0 }.count) / Double(Self.sectors) }
+        return Double(covered.filter { $0 }.count + tops.filter { $0 }.count + bottoms.filter { $0 }.count) / Double(Self.sectors + 24)
     }
 
     var canFinish: Bool { if let progress { progress > 0.2 } else { area > 1 } }
@@ -212,7 +216,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
         if next == .go || next == .aim, let reading, reading.zone != .perfect { next = reading.zone == .near ? .farther : .closer }
         else if next == .go, dark { next = .dark }
         if !paused, let beat = pulse.next(reading, tooFast: next == .slower, at: time) { DispatchQueue.main.async { self.buzzer.play(beat) } }
-        report(pose, reading: reading, hint: next)
+        report(pose, reading: reading, fits: running && !face ? region.flatMap(raw.fits) : nil, hint: next)
         stage.show(points: raw, toWorld: Pose(toWorld), correction: tracker.correction, range: recipe.range)
     }
 
@@ -265,7 +269,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
         stage.show(parts)
     }
 
-    private func report(_ pose: Pose, reading: DistanceGuide.Reading?, hint: Hint) {
+    private func report(_ pose: Pose, reading: DistanceGuide.Reading?, fits: (above: Bool, below: Bool)?, hint: Hint) {
         let back = pose.z // points from the scene to the phone
         let angle: Float
         if subject == .room { angle = atan2(-back.x, -back.z) }
@@ -280,7 +284,17 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
                 let mid = Int((angle / (2 * .pi) * Float(Self.sectors)).rounded(.down)), wide = self.subject == .room ? 2 : 1
                 for i in -wide...wide { self.covered[((mid + i) % Self.sectors + Self.sectors) % Self.sectors] = true }
             }
+            if mark, let fits {
+                let k = (Int((angle / (2 * .pi) * 12).rounded(.down)) % 12 + 12) % 12
+                if fits.above { self.tops[k] = true }
+                if fits.below { self.bottoms[k] = true }
+            }
             var h = hint
+            // Most of the way round, but one end was left out: say so before it is too late.
+            if h == .go, self.recipe.reach != nil, !self.face, self.covered.filter({ $0 }).count > Self.sectors / 2 {
+                let up = self.tops.filter { $0 }.count, down = self.bottoms.filter { $0 }.count
+                if up < 8, up <= down { h = .up } else if down < 8 { h = .down }
+            }
             if h == .go, let p = self.progress { if p >= 0.995 { h = .done } else if p > 0.75 { h = .nearly } }
             if self.phase != .aiming || h != .go { self.hint = h }
         }
@@ -354,7 +368,7 @@ extension ScanSession {
         var i = 0
         func next() {
             guard trouble == nil else { return }
-            let a = Float(i) * 0.035 + 0.4, mid = Vec3(b.center.x, room ? 1.4 : b.center.y, b.center.z), far = room ? 0 : (reach.from + reach.to) / 2 * Demo.distance + b.size.z / 2
+            let a = Float(i) * 0.035 + 0.4, mid = Vec3(b.center.x, room ? 1.4 : b.center.y + b.size.y * 0.32 * sin(Float(i) * 0.24), b.center.z), far = room ? 0 : (reach.from + reach.to) / 2 * Demo.distance + b.size.z / 2
             let pose = room ? Pose.looking(from: mid, to: mid + Vec3(sin(a), -0.15, cos(a))) : Pose.looking(from: mid + Vec3(sin(a) * far, b.size.y * 0.12, cos(a) * far), to: mid)
             var f = DepthFrame(width: w, height: h, depth: Array(repeating: 0, count: w * h), fx: fx, fy: fx, cx: Float(w) / 2 - 0.5, cy: Float(h) / 2 - 0.5, pose: pose)
             let cam = f

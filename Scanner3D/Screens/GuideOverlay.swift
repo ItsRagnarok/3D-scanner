@@ -72,7 +72,7 @@ struct GuideOverlay: View {
             RoundedRectangle(cornerRadius: 6).fill(Color(hex: 0x4A4C55)).frame(width: 12, height: h).padding(.trailing, 17)
             RoundedRectangle(cornerRadius: 6).fill(color).frame(width: 12, height: y(reach.from) - y(reach.to)).padding(.trailing, 17).offset(y: y(reach.to))
             RoundedRectangle(cornerRadius: 4).fill(.white).frame(width: 28, height: 8).padding(.trailing, 9).offset(y: mark - 4)
-            Text(Format.near(reading.distance)).font(.subheadline.bold()).monospacedDigit().foregroundStyle(Color.ink).padding(.horizontal, 12).frame(height: 30).background(Capsule().fill(tint)).padding(.trailing, 54).offset(y: mark - 15)
+            Text(Format.near(reading.distance)).font(.subheadline.bold()).monospacedDigit().contentTransition(.identity).foregroundStyle(Color.ink).padding(.horizontal, 12).frame(height: 30).background(Capsule().fill(tint)).padding(.trailing, 54).offset(y: mark - 15)
         }
         .padding(.vertical, 16)
         .background(alignment: .trailing) { RoundedRectangle(cornerRadius: 23).fill(Color.ink).frame(width: 46) }

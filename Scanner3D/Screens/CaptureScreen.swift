@@ -128,6 +128,8 @@ struct CaptureScreen: View {
         case .aim: return session.face ? "Privește spre telefon" : session.recipe.reach == nil ? "Îndreaptă telefonul spre perete" : "Pune cercul pe \(session.subject == .person ? "persoană" : session.subject == .model ? "machetă" : "obiect")"
         case .go: return "Distanță perfectă"
         case .dark: return "Prea întuneric"
+        case .up: return "Ridică telefonul"
+        case .down: return "Coboară telefonul"
         case .floor: return session.subject == .person ? "Arată-mi podeaua" : "Arată-mi masa"
         case .slower: return "Mai încet"
         case .closer, .farther: return session.reading?.advice ?? "Potrivește distanța"
@@ -144,6 +146,8 @@ struct CaptureScreen: View {
         switch session.hint {
         case .floor: return "Coboară telefonul o clipă, apoi încadrează din nou."
         case .slower: return "La viteza asta cadrele nu se potrivesc între ele."
+        case .up: return "Lipsește partea de sus. Mai fă un tur cu telefonul mai sus."
+        case .down: return "Lipsește partea de jos. Mai fă un tur cu telefonul mai jos."
         case .dark: return "Aprinde o lumină, altfel se pierd detaliile și culoarea."
         case .closer: return "Prea departe. Distanța perfectă e \(session.reach.text)."
         case .farther: return "Prea aproape. Distanța perfectă e \(session.reach.text)."

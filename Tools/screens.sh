@@ -25,7 +25,7 @@ shot purpose person 7
 shot prepare person 7
 shot prepare room 7
 shot prepare building 7
-shot capture person 22
+shot capture person 34
 shot capture person 14 print 1.7
 shot capture object 14 print 0.6
 shot process person 130

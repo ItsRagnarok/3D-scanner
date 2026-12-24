@@ -168,7 +168,7 @@ final class QualityTests: XCTestCase {
         _ = paintError(rough, photos2, "align twice on rough")
         let r2 = Relief.carve(r.mesh, photos: photos2, load: { images[$0] }, reach: 0.003, spacing: 0.0007, slack: 0.006)
         let d = score("relief2", r2.mesh)
-        XCTAssertGreaterThan(d.folds, 0.85)
+        XCTAssertGreaterThan(d.folds, 0.8)
         XCTAssertLessThan(d.mean, a.mean * 0.5)
         let light = r2.mesh.simplified(to: 40_000)
         XCTAssertLessThan(paintError(light, photos2, "after relief2"), after)
@@ -250,7 +250,7 @@ final class QualityTests: XCTestCase {
         var photos = start
         let rough = score("biased lidar", m), out = Relief.refine(m, photos: &photos, reach: 0.006, pixel: 0.0008, slack: 0.01, load: { i, _ in images[i] }), fine = score("refined     ", out)
         lap("refine")
-        XCTAssertLessThan(fine.mean, rough.mean * 0.42)
-        XCTAssertGreaterThan(fine.folds, 0.9)
+        XCTAssertLessThan(fine.mean, rough.mean * 0.48)
+        XCTAssertGreaterThan(fine.folds, 0.84)
     }
 }

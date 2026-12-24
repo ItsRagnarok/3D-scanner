@@ -48,4 +48,18 @@ final class GuideTests: XCTestCase {
         let d = try XCTUnwrap(f.subjectDistance(in: Region(center: .zero, radius: 0.6, bottom: 0.03, top: 2)))
         XCTAssertEqual(d, 1.45, accuracy: 0.2)
     }
+
+    func testNoticesWhatIsCutOff() throws {
+        var seed = SplitMix(s: 4)
+        let r = Region(center: .zero, radius: 0.6, bottom: -0.03, top: 2.2)
+        func look(_ y: Float, from d: Float) throws -> (Bool, Bool) {
+            let f = Scene.figure().frame(.looking(from: Vec3(0, y, d), to: Vec3(0, y, 0)), seed: &seed), k = try XCTUnwrap(f.fits(r))
+            return (k.above, k.below)
+        }
+        XCTAssertTrue(try look(0.85, from: 2.4) == (true, true), "all of it")
+        XCTAssertTrue(try look(1.4, from: 1.1) == (true, false), "head but no feet")
+        XCTAssertTrue(try look(0.4, from: 1.1) == (false, true), "feet but no head")
+        XCTAssertTrue(try look(0.9, from: 0.8) == (false, false), "neither")
+        XCTAssertNil(Scene.figure().frame(.looking(from: Vec3(0, 1, 1.5), to: Vec3(0, 1, 5)), seed: &seed).fits(r))
+    }
 }

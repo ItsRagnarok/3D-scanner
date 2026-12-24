@@ -3,6 +3,10 @@ import Foundation
 /// Lines the photos up with the model and with each other: every spot on the surface should have the same colour in all of them
 /// (after Zhou and Koltun, "Color map optimization").
 public enum Align {
+    /// Weight of the phone's own position. Large enough to stop photos of plain walls from wandering, small enough not to
+    /// pass the depth sensor's errors on to photos full of detail.
+    private static let anchor = 0.05
+
     /// Changes the poses and gains of `photos`. `load` gives the pixels of one photo.
     public static func run(_ photos: inout [Photo], on mesh: Mesh, slack: Float, load: (Int) -> Pixels?, iterations: Int = 24) {
         guard photos.count > 2, !mesh.isEmpty else { return }
@@ -21,6 +25,8 @@ public enum Align {
         guard small.count > 2 else { return }
         var gain = [Float](repeating: 1, count: small.count)
         let start = small.map(\.pose)
+        // How far each photo has moved in all, as a turn and a shift.
+        var travelled = [(turn: Vec3, move: Vec3)](repeating: (.zero, .zero), count: small.count)
         for it in 0..<iterations {
             let soft = it < iterations / 2
             // What each spot looks like on average.
@@ -45,14 +51,15 @@ public enum Align {
             let mean = gain.reduce(0, +) / Float(gain.count)
             for i in gain.indices { gain[i] /= mean }
             let target = zip(sum, weight).map { $1 > 1 ? $0 / $1 : -1 }
-            var poses = small.map(\.pose)
-            poses.withUnsafeMutableBufferPointer { out in
-                let out = out.baseAddress!
+            var poses = small.map(\.pose), way = travelled
+            poses.withUnsafeMutableBufferPointer { out in way.withUnsafeMutableBufferPointer { way in
+                let out = out.baseAddress!, way = way.baseAddress!
                 parallel(small.count) { i in
                     let p = small[i], img = soft ? images[i].soft : images[i].sharp
                     var A = [Double](repeating: 0, count: 36), b = [Double](repeating: 0, count: 6), used = 0
                     guard let first = seen[i].first else { return }
                     let pivot = mesh.positions[spots[Int(first)]]
+                    var zoom = 0.0, spread = 0.0
                     for k in seen[i] {
                         let want = target[Int(k)]
                         guard want >= 0 else { continue }
@@ -65,18 +72,27 @@ public enum Align {
                         let r = cross(at - pivot, world)
                         let J = [-Double(r.x), -Double(r.y), -Double(r.z), -Double(world.x), -Double(world.y), -Double(world.z)]
                         used += 1
+                        zoom += Double(p.fx / z) * Double(p.fx / z); spread += Double(dot(at - pivot, at - pivot))
                         for m in 0..<6 { b[m] -= w * J[m] * Double(e); for n in m..<6 { A[m * 6 + n] += w * J[m] * J[n] } }
                     }
                     guard used > 200 else { return }
                     for m in 0..<6 { for n in 0..<m { A[m * 6 + n] = A[n * 6 + m] } }
-                    for m in 0..<6 { A[m * 6 + m] *= 1.02; A[m * 6 + m] += Double(used) * (m < 3 ? 40 : 400) }
+                    // The phone's own idea of where it was is good to a few millimetres. A photo full of detail outweighs it easily;
+                    // one of a plain wall does not, and would otherwise wander off along it.
+                    let so = travelled[i], total = [so.turn.x, so.turn.y, so.turn.z, so.move.x, so.move.y, so.move.z], hold = zoom * anchor, lever = max(spread / Double(used), 1e-4)
+                    for m in 0..<6 {
+                        let h = m < 3 ? hold * lever : hold
+                        A[m * 6 + m] = A[m * 6 + m] * 1.02 + h
+                        b[m] -= h * Double(total[m])
+                    }
                     guard let x = solve(&A, &b) else { return }
                     let turn = Vec3(Float(x[0]), Float(x[1]), Float(x[2])), move = Vec3(Float(x[3]), Float(x[4]), Float(x[5]))
                     let r = Pose(rotation: turn, translation: .zero), next = Pose(x: r.x, y: r.y, z: r.z, t: pivot - r.rotate(pivot) + move) * p.pose
                     // A photo that wants to go far has locked on to the wrong thing.
-                    if length(next.apply(Vec3(0, 0, -1)) - start[i].apply(Vec3(0, 0, -1))) < 0.03, (next * start[i].inverse).rotationAngle < 0.03 { out[i] = next }
+                    if length(next.apply(Vec3(0, 0, -1)) - start[i].apply(Vec3(0, 0, -1))) < 0.03, (next * start[i].inverse).rotationAngle < 0.03 { out[i] = next; way[i] = (so.turn + turn, so.move + move) }
                 }
-            }
+            } }
+            travelled = way
             for i in small.indices { small[i].pose = poses[i] }
         }
         for (k, i) in keep.enumerated() { photos[i].pose = small[k].pose; photos[i].gain = Vec3(repeating: gain[k]) }
