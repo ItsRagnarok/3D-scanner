@@ -178,7 +178,7 @@ struct PlanScreen: View {
 
     var body: some View {
         ToolFrame(title: "Secțiuni", color: .white) {
-            Canvas { g, size in draw(g, size) }.padding(16).accessibilityLabel("Secțiune, \(Format.length(cut.size.x)) pe \(Format.length(cut.size.y))")
+            sheet(outlines).padding(16).accessibilityLabel("Secțiune, \(Format.length(cut.size.x)) pe \(Format.length(cut.size.y))")
         } bottom: {
             Choice(options: [(.top, "Sus"), (.front, "Față"), (.side, "Lateral")], value: $side)
             HStack { Text(side == .top ? "Înălțimea tăieturii" : "Unde tai").font(.callout); Spacer(); Text(Format.length(cut.level - cut.low)).fontWeight(.semibold).monospacedDigit() }
@@ -190,7 +190,10 @@ struct PlanScreen: View {
         .sheet(isPresented: $exporting) { ExportScreen(scan: scan, mesh: mesh, only: [.dxf, .pdf], cuts: at) }
     }
 
-    private func draw(_ g: GraphicsContext, _ size: CGSize) {
+    /// The lines are passed in, so that the canvas redraws when they change.
+    private func sheet(_ lines: [Outline]) -> some View { Canvas { g, size in draw(g, size, lines) } }
+
+    private func draw(_ g: GraphicsContext, _ size: CGSize, _ outlines: [Outline]) {
         let c = cut, room = CGSize(width: size.width - 70, height: size.height - 70), k = min(room.width / CGFloat(c.size.x), room.height / CGFloat(c.size.y))
         let w = CGFloat(c.size.x) * k, h = CGFloat(c.size.y) * k, x0 = 50 + (room.width - w) / 2, y0 = 10 + (room.height - h) / 2
         func p(_ v: SIMD2<Float>) -> CGPoint { CGPoint(x: x0 + CGFloat(v.x - c.origin.x) * k, y: y0 + h - CGFloat(v.y - c.origin.y) * k) }

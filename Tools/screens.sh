@@ -10,7 +10,7 @@ phone=$(xcrun simctl list devices available | grep -E "iPhone (16|17|15|14) Pro 
 echo "phone $phone"
 xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b > /dev/null
 xcrun simctl install "$phone" "$app"
-export SIMCTL_CHILD_DEMO_MESHES="$PWD/Demo"
+export SIMCTL_CHILD_DEMO_OUT="$PWD/screens"
 shot() { # screen subject seconds [purpose]
   SIMCTL_CHILD_DEMO_SCREEN=$1 SIMCTL_CHILD_DEMO_SUBJECT=$2 SIMCTL_CHILD_DEMO_PURPOSE=${4:-print} xcrun simctl launch --terminate-running-process "$phone" $id > /dev/null || echo "FAILED to launch $1"
   sleep "$3"
@@ -20,8 +20,11 @@ shot() { # screen subject seconds [purpose]
 shot home person 12
 shot empty person 5
 shot pick person 7
+shot pick building 7
 shot purpose person 7
 shot prepare person 7
+shot prepare room 7
+shot prepare building 7
 shot capture person 22
 shot process person 38
 shot capture room 20
@@ -37,5 +40,8 @@ shot ar object 9
 shot print person 12
 shot print building 14
 shot export person 8
+shot files person 12
+shot files building 12
+shot process room 38
 cp ~/Library/Logs/DiagnosticReports/Scanner3D*.ips screens/ 2>/dev/null
 ls screens

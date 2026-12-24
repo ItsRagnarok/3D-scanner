@@ -1,6 +1,8 @@
 import ARKit
 import AVFoundation
+import SceneKit
 import SwiftUI
+import ScanCore
 
 struct PickScreen: View {
     @Binding var path: [Route]
@@ -8,9 +10,7 @@ struct PickScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            Image(systemName: subject.icon).font(.system(size: 170, weight: .thin)).foregroundStyle(Color.ink).contentTransition(.symbolEffect(.replace)).accessibilityHidden(true)
-            Spacer(minLength: 0)
+            SampleView(subject: subject)
             Panel(spacing: 18) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(subject.name).font(.title2.bold())
@@ -20,7 +20,7 @@ struct PickScreen: View {
                     ForEach(Subject.allCases) { s in
                         Button { withAnimation(.snappy) { subject = s } } label: {
                             VStack(spacing: 6) {
-                                Image(systemName: s.icon).font(.title2).frame(maxWidth: .infinity, minHeight: 68)
+                                SampleThumb(subject: s).frame(maxWidth: .infinity, minHeight: 68, maxHeight: 68)
                                     .background(RoundedRectangle(cornerRadius: 20).fill(s.color))
                                     .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.ink, lineWidth: s == subject ? 3 : 0))
                                 Text(s.name).font(.footnote.weight(s == subject ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
@@ -55,9 +55,7 @@ struct PurposeScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            Image(systemName: subject.icon).font(.system(size: 90, weight: .thin)).foregroundStyle(Color.ink).accessibilityHidden(true)
-            Spacer(minLength: 0)
+            SampleView(subject: subject)
             Panel {
                 Text("Pentru ce îl vrei?").font(.title.bold())
                 VStack(spacing: 8) {
@@ -99,9 +97,7 @@ struct PrepareScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            Orbit(icon: face ? "face.smiling" : subject.icon, rings: subject == .building || subject == .room || face ? 1 : 2).frame(maxHeight: 260).accessibilityHidden(true)
-            Spacer(minLength: 0)
+            Orbit(subject: subject, face: face).accessibilityHidden(true)
             Panel {
                 Text(face ? "Întoarce capul încet" : subject.prepTitle).font(.title.bold())
                 VStack(alignment: .leading, spacing: 12) {
@@ -136,23 +132,40 @@ struct PrepareScreen: View {
     }
 }
 
-/// The path to walk, drawn around the subject.
+/// The sample model with the path to walk around it.
 private struct Orbit: View {
-    let icon: String
-    let rings: Int
+    let subject: Subject
+    let face: Bool
+    @State private var stage = ModelStage()
+
     var body: some View {
-        ZStack {
-            ForEach(0..<rings, id: \.self) { i in ring(i).trim(from: 0.5, to: 1).stroke(style: dash).frame(width: 290, height: 84).offset(y: y(i)) }
-            Image(systemName: icon).font(.system(size: 130, weight: .thin))
-            ForEach(0..<rings, id: \.self) { i in
-                ring(i).trim(from: 0, to: 0.5).stroke(style: dash).frame(width: 290, height: 84).offset(y: y(i))
-                Image(systemName: "iphone.gen3").font(.system(size: 34)).padding(3).background(RoundedRectangle(cornerRadius: 9).fill(.white).padding(.horizontal, 4))
-                    .offset(x: i == 0 ? -88 : 104, y: y(i) + (i == 0 ? 33 : 29))
-            }
-        }
-        .foregroundStyle(Color.ink)
+        ModelCanvas(stage: stage, yaw: 0.5, pitch: subject == .room ? 0.7 : 0.32, fill: subject == .room ? 0.86 : 0.66)
+            .allowsHitTesting(false)
+            .onChange(of: face, initial: true) { draw() }
     }
-    private func ring(_ i: Int) -> Ellipse { Ellipse() }
-    private func y(_ i: Int) -> CGFloat { rings == 1 ? 40 : i == 0 ? 60 : -66 }
-    private var dash: StrokeStyle { StrokeStyle(lineWidth: 3, lineCap: .round, dash: [1, 9]) }
+
+    private func draw() {
+        guard var m = Samples.mesh(subject) else { return }
+        if face { m = m.cut(.y, at: 1.42, keepAbove: true) }
+        stage.show(m, look: subject == .room ? .color : .clay, inside: subject == .room, ground: !face)
+        guard !face else { stage.decorate([]); return }
+        let b = m.bounds, c = b.center, ink = Color.ink, room = subject == .room
+        let r = room ? 1.3 : length(Vec3(b.size.x, 0, b.size.z)) * (subject == .person ? 0.95 : 0.72)
+        let levels: [Float] = room ? [1.4] : subject == .building ? [b.size.y * 0.12] : [b.size.y * 0.2, b.size.y * 0.95]
+        var nodes: [SCNNode] = []
+        for (i, y) in levels.enumerated() {
+            let dots = (0..<72).map { k -> Vec3 in let a = Float(k) / 72 * 2 * .pi; return Vec3(c.x + sin(a) * r, y, c.z + cos(a) * r) }
+            nodes.append(SCNNode(geometry: .points(dots, colors: dots.map { _ in linear(SIMD3(23, 24, 28)) }, size: 9)))
+            // The phone, facing the subject.
+            let a: Float = i == 0 ? -0.35 : 1.5, h = length(b.size) * 0.12, phone = SCNNode(geometry: SCNBox(width: CGFloat(h * 0.5), height: CGFloat(h), length: CGFloat(h * 0.07), chamferRadius: CGFloat(h * 0.03)))
+            phone.geometry!.firstMaterial = .flat(UIColor(ink))
+            let glass = SCNNode(geometry: SCNBox(width: CGFloat(h * 0.43), height: CGFloat(h * 0.92), length: CGFloat(h * 0.075), chamferRadius: CGFloat(h * 0.02)))
+            glass.geometry!.firstMaterial = .flat(.white)
+            phone.addChildNode(glass)
+            phone.simdPosition = Vec3(c.x + sin(a) * r, y, c.z + cos(a) * r)
+            phone.eulerAngles.y = a
+            nodes.append(phone)
+        }
+        stage.decorate(nodes)
+    }
 }

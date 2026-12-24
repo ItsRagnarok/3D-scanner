@@ -9,6 +9,7 @@ struct CaptureScreen: View {
     @StateObject private var session: ScanSession
     @State private var onlyLidar = true
     @State private var step: Int?
+    @State private var progress: Mesh?
     @State private var leaving = false
     @State private var problem: String?
 
@@ -19,7 +20,7 @@ struct CaptureScreen: View {
 
     var body: some View {
         Group {
-            if let step { ProcessView(subject: subject, step: step) }
+            if let step { ProcessView(subject: subject, step: step, mesh: progress) }
             else if let t = session.trouble { trouble(t) }
             else { live }
         }
@@ -172,7 +173,7 @@ struct CaptureScreen: View {
     private func finish() {
         step = 0
         Task {
-            guard let r = await session.finish(step: { step = $0 }) else {
+            guard let r = await session.finish(step: { step = $0; progress = $1 }) else {
                 problem = "Am prins prea puțin. Încearcă din nou, mai aproape și mai încet."
                 return
             }
@@ -186,12 +187,16 @@ struct CaptureScreen: View {
 private struct ProcessView: View {
     let subject: Subject
     let step: Int
+    let mesh: Mesh?
+    @State private var stage = ModelStage()
     private let names = ["Adun norul de puncte", "Curăț și netezesc", "Închid găurile mici", "Pun culorile și salvez"]
     var body: some View {
         VStack(spacing: 0) {
-            Spacer()
-            Image(systemName: subject.icon).font(.system(size: 150, weight: .thin)).symbolEffect(.pulse).accessibilityHidden(true)
-            Spacer()
+            ZStack {
+                if mesh == nil { ProgressView().controlSize(.large) } else { ModelCanvas(stage: stage, pitch: subject.pitch) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onChange(of: step) { if let mesh { stage.show(mesh, look: [.points, .wire, .clay, .color][min(step, 3)], inside: subject == .room) } }
             Panel(spacing: 18) {
                 Text("Construiesc modelul").font(.title.bold())
                 ProgressView(value: Double(step) + 0.5, total: Double(names.count)).tint(.ink)

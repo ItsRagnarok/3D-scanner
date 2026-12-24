@@ -65,7 +65,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate {
 
     // MARK: Control, from the main thread
 
-    func open() {
+    @MainActor func open() {
         guard Self.isSupported(face: face) else { trouble = .noSensor; return }
         #if targetEnvironment(simulator)
         replay()
@@ -84,7 +84,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate {
         UIApplication.shared.isIdleTimerDisabled = true
     }
 
-    func close() {
+    @MainActor func close() {
         ar.pause()
         work.async { self.running = false }
         UIApplication.shared.isIdleTimerDisabled = false
@@ -152,7 +152,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate {
             var tooFast = false
             if let (p, t) = lastPose {
                 let dt = Float(max(0.01, time - t)), move = length(pose.t - p.t) / dt, turn = (pose * p.inverse).rotationAngle / dt
-                tooFast = move > (recipe.reach == nil ? 1.6 : 0.9) || turn > 1.6
+                tooFast = move > (recipe.reach == nil ? 1.8 : 1.2) || turn > 1.6
             }
             lastPose = (pose, time)
             if volume.isFull { next = .full }
@@ -232,26 +232,26 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate {
 
     // MARK: End
 
-    /// Stops the camera and builds the final mesh. `step` runs on the main thread with the number of the stage that starts.
-    func finish(step: @escaping (Int) -> Void) async -> Result? {
-        close()
+    /// Stops the camera and builds the final mesh. `step` runs on the main thread with the number of the stage that starts and the mesh so far.
+    func finish(step: @escaping (Int, Mesh?) -> Void) async -> Result? {
+        await close()
         return await withCheckedContinuation { done in
             work.async {
-                func say(_ n: Int) { DispatchQueue.main.async { step(n) } }
-                say(0)
+                func say(_ n: Int, _ m: Mesh?) { DispatchQueue.main.async { step(n, m) } }
+                say(0, nil)
                 let v = self.volume, voxel = self.recipe.voxel
                 // Keep only what several frames agree on; with few frames, be content with less.
                 var m = v.surface(minWeight: v.frames > 60 ? 1.5 : 0.5)
                 guard m.triangleCount > 100 else { done.resume(returning: nil); return }
-                say(1)
+                say(1, m)
                 let onFloor = self.recipe.reach != nil && !self.face
                 if onFloor, let g = self.ground { m = m.withoutFloor(at: g, band: max(0.012, voxel * 1.6)) }
                 m.removeCrumbs(share: self.recipe.reach == nil ? 0.004 : 0.08)
                 m.smooth(passes: self.recipe.smoothing)
-                say(2)
+                say(2, m)
                 m.mend(widest: voxel * 12)
                 if m.triangleCount > 500_000 { m = m.simplified(to: 500_000) }
-                say(3)
+                say(3, m)
                 guard !m.isEmpty else { done.resume(returning: nil); return }
                 let b = m.bounds, floor = onFloor ? (self.ground ?? b.min.y) : b.min.y
                 m = m.transformed(offset: Vec3(-b.center.x, -floor, -b.center.z))
@@ -272,7 +272,7 @@ extension ScanSession {
         var i = 0
         func next() {
             guard trouble == nil else { return }
-            let a = Float(i) * 0.05 + 0.4, mid = Vec3(b.center.x, room ? 1.4 : b.center.y, b.center.z), far = room ? 0 : max(b.size.y * 0.95, max(b.size.x, b.size.z) * 1.1) + b.size.z / 2
+            let a = Float(i) * 0.035 + 0.4, mid = Vec3(b.center.x, room ? 1.4 : b.center.y, b.center.z), far = room ? 0 : max(b.size.y * 0.95, max(b.size.x, b.size.z) * 1.1) + b.size.z / 2
             let pose = room ? Pose.looking(from: mid, to: mid + Vec3(sin(a), -0.15, cos(a))) : Pose.looking(from: mid + Vec3(sin(a) * far, b.size.y * 0.12, cos(a) * far), to: mid)
             var f = DepthFrame(width: w, height: h, depth: Array(repeating: 0, count: w * h), fx: fx, fy: fx, cx: Float(w) / 2 - 0.5, cy: Float(h) / 2 - 0.5, pose: pose)
             let cam = f

@@ -33,7 +33,7 @@ struct HomeScreen: View {
         VStack(spacing: 12) {
             HStack(spacing: 8) {
                 ForEach(Subject.allCases) { s in
-                    Image(systemName: s.icon).font(.title2).frame(width: 60, height: 76).background(RoundedRectangle(cornerRadius: 18).fill(s.color))
+                    SampleThumb(subject: s).frame(width: 60, height: 76).background(RoundedRectangle(cornerRadius: 18).fill(s.color))
                 }
             }
             .accessibilityHidden(true)

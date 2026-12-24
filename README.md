@@ -15,4 +15,4 @@ Aplicație nativă pentru iPhone Pro (LiDAR, de la 12 Pro încoace, iOS 17+) car
   - `Repair`, `Finish`, `Simplify`: găuri, tăieturi, talpă plată, mai puține triunghiuri.
   - `Export`: STL, 3MF, OBJ, PLY, GLB, DXF.
 - `Scanner3D/`: aplicația (SwiftUI, ARKit, SceneKit).
-- `Tools/screens.sh`: capturi cu fiecare ecran, în simulator, cu modelele din `Demo/`.
+- `Tools/screens.sh`: capturi cu fiecare ecran, în simulator, cu modelele din `Scanner3D/Models/`.

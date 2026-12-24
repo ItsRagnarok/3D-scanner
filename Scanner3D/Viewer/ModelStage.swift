@@ -27,14 +27,14 @@ final class ModelStage {
         for n in [sun, fill, sky, body, extras, shadow, camera] { scene.rootNode.addChildNode(n) }
     }
 
-    func show(_ m: Mesh, look: Look, tint: UIColor = .white, inside: Bool = false, holes: Bool = false) {
+    func show(_ m: Mesh, look: Look, tint: UIColor = .white, inside: Bool = false, holes: Bool = false, ground: Bool = true) {
         bounds = m.bounds
         for n in body.childNodes { n.removeFromParentNode() }
         let size = max(bounds.size.x, bounds.size.y, bounds.size.z, 0.01)
         if look == .points {
             // Enough points to read the shape, not so many that it turns solid.
             let step = max(1, m.positions.count / 60_000), pick = stride(from: 0, to: m.positions.count, by: step), colored = m.colors.count == m.positions.count
-            body.addChildNode(SCNNode(geometry: .points(pick.map { m.positions[$0] }, colors: pick.map { colored ? linear(m.colors[$0]) : Vec3(0.8, 0.8, 0.8) }, size: 4)))
+            body.addChildNode(SCNNode(geometry: .points(pick.map { m.positions[$0] }, colors: pick.map { colored ? linear(m.colors[$0]) : Vec3(0.8, 0.8, 0.8) }, size: 7)))
         } else {
             let g = SCNGeometry.surface(m, colors: look == .color), mat = SCNMaterial()
             mat.lightingModel = .lambert
@@ -74,12 +74,15 @@ final class ModelStage {
                 body.addChildNode(SCNNode(geometry: lines))
             }
         }
-        shadow.isHidden = look.isDark || inside
+        shadow.isHidden = look.isDark || inside || !ground
         let plane = SCNPlane(width: CGFloat(size * 6), height: CGFloat(size * 6))
         plane.firstMaterial!.lightingModel = .shadowOnly
         shadow.geometry = plane
         shadow.eulerAngles.x = -.pi / 2
         shadow.simdPosition = SIMD3(bounds.center.x, bounds.min.y, bounds.center.z)
+        // A different model needs a new viewpoint; an edited one keeps the view the finger chose.
+        if let v = view, let f = framed, length(f.size - bounds.size) > length(f.size) * 0.4 { frame(aspect: v.aspect, fill: v.fill, yaw: v.yaw, pitch: v.pitch) }
+        else if let v = view { depths(v.distance) }
     }
     private var depthMaterial: SCNMaterial?
 
@@ -90,9 +93,17 @@ final class ModelStage {
         let d = max(tall, wide / aspect) / (fill * 2 * half) + max(s.x, s.z) * 0.35
         let dir = Vec3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
         target = bounds.center
+        framed = bounds
+        view = (aspect, fill, yaw, pitch, d)
         camera.simdTransform = Pose.looking(from: target + dir * d, to: target).matrix
         camera.camera!.zNear = Double(d * 0.01); camera.camera!.zFar = Double(d * 12)
-        let r = max(wide, s.y) / 2
+        depths(d)
+    }
+    private var framed: Bounds?
+    private var view: (aspect: Float, fill: Float, yaw: Float, pitch: Float, distance: Float)?
+
+    private func depths(_ d: Float) {
+        let r = max((bounds.size.x * bounds.size.x + bounds.size.z * bounds.size.z).squareRoot(), bounds.size.y) / 2
         depthMaterial?.setValue(d - r, forKey: "nearest"); depthMaterial?.setValue(d + r, forKey: "farthest")
     }
     private(set) var target = Vec3.zero
@@ -185,12 +196,12 @@ extension Subject {
 
 enum Snapshot {
     /// The picture for the library.
-    static func png(_ m: Mesh, subject: Subject) -> Data? {
+    static func png(_ m: Mesh, subject: Subject, look: Look = .color, square: Bool = false) -> Data? {
         let r = SCNRenderer(device: nil), s = ModelStage()
-        s.show(m, look: .color, inside: subject == .room)
-        s.frame(aspect: 1.4, fill: 0.78, yaw: 0.55, pitch: subject.pitch)
+        s.show(m, look: look, inside: subject == .room, ground: !square)
+        s.frame(aspect: square ? 1 : 1.4, fill: square ? 0.92 : 0.78, yaw: 0.55, pitch: subject.pitch)
         r.scene = s.scene
         r.pointOfView = s.camera
-        return r.snapshot(atTime: 0, with: CGSize(width: 840, height: 600), antialiasingMode: .multisampling4X).pngData()
+        return r.snapshot(atTime: 0, with: square ? CGSize(width: 240, height: 240) : CGSize(width: 840, height: 600), antialiasingMode: .multisampling4X).pngData()
     }
 }

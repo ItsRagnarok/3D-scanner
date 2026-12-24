@@ -96,7 +96,7 @@ struct PrintScreen: View {
 
     private func row<V: View>(_ good: Bool, _ text: String, @ViewBuilder value: () -> V) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: good ? "checkmark.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(good ? Color.ink : .white, good ? Color.ink : Color(hex: 0xC2410C)).font(.title3).accessibilityLabel(good ? "În regulă" : "Atenție")
+            Image(systemName: good ? "checkmark.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(.white, good ? Color.ink : Color(hex: 0xC2410C)).font(.title3).accessibilityLabel(good ? "În regulă" : "Atenție")
             Text(text)
             Spacer()
             value()
@@ -132,7 +132,7 @@ struct PrintScreen: View {
 
     private func draw() {
         guard let solid else { return }
-        stage.show(ready(solid), look: .clay, tint: UIColor(ink))
+        stage.show(ready(solid), look: .clay, tint: UIColor(ink), ground: false)
         let x = printer.x / 2, z = printer.y / 2, bed = SCNBox(width: CGFloat(printer.x), height: 0.002, length: CGFloat(printer.y), chamferRadius: 0.0005)
         bed.firstMaterial!.lightingModel = .lambert
         bed.firstMaterial!.diffuse.contents = UIColor(Color(hex: 0x2A2C33))
@@ -149,7 +149,7 @@ struct PrintScreen: View {
 extension ModelStage {
     /// Shows the bed with room for the tallest print.
     func frameBed(_ p: Printer) {
-        let at = Vec3(0, 0.07, 0), d: Float = max(p.x, p.y) * 2.9
+        let at = Vec3(0, 0.07, 0), d: Float = max(p.x, p.y) * 2.35
         camera.simdTransform = Pose.looking(from: at + normalize(Vec3(0.5, 0.42, 0.8)) * d, to: at).matrix
         camera.camera!.zNear = 0.01; camera.camera!.zFar = 5
     }

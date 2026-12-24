@@ -47,7 +47,10 @@ struct ModelScreen: View {
                 } label: { Label("Mai multe", systemImage: "ellipsis") }
             }
         }
+        .toolbarBackground(look.isDark ? Color.ink : scan.subject.color, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(look.isDark ? .dark : .light, for: .navigationBar)
+        .tint(look.isDark ? .white : .ink)
         .task {
             guard mesh == nil else { return }
             mesh = await library.mesh(scan)

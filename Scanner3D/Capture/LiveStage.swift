@@ -25,6 +25,7 @@ final class LiveStage {
         for n in [dark, model, cloud, eye] { scene.rootNode.addChildNode(n) }
         eye.camera = SCNCamera()
         eye.camera!.zNear = 0.02
+        eye.camera!.fieldOfView = 65
         eye.camera!.zFar = 200
         let sun = SCNNode(), sky = SCNNode()
         sun.light = SCNLight(); sun.light!.type = .directional; sun.light!.intensity = 700
@@ -47,7 +48,7 @@ final class LiveStage {
                 tint.append(Ramp.color((d - lo) / (hi - lo)))
             }
         }
-        let g = at.isEmpty ? nil : SCNGeometry.points(at, colors: tint, size: 7)
+        let g = at.isEmpty ? nil : SCNGeometry.points(at, colors: tint, size: 13)
         let place = (toWorld * correction.inverse).matrix
         DispatchQueue.main.async { self.cloud.geometry = g; self.model.simdTransform = place }
     }
