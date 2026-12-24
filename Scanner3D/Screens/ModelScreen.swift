@@ -51,6 +51,7 @@ struct ModelScreen: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(look.isDark ? .dark : .light, for: .navigationBar)
         .tint(look.isDark ? .white : .ink)
+        .statusBarHidden(look.isDark)
         .task {
             guard mesh == nil else { return }
             mesh = await library.mesh(scan)

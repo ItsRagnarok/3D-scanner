@@ -4,7 +4,7 @@ import SwiftUI
 import ScanCore
 
 /// Runs one scan: reads depth from ARKit, fuses it on a queue of its own and reports progress to the screen.
-final class ScanSession: NSObject, ObservableObject, ARSessionDelegate {
+final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @unchecked Sendable {
     enum Phase { case aiming, scanning, paused }
     enum Trouble: Equatable { case noCamera, noSensor, failed(String) }
     enum Hint { case aim, go, floor, slower, closer, farther, lost, faceLost, full, nearly, done }
@@ -43,6 +43,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate {
     private var lastPose: (Pose, Double)?
     private var waiting = Set<BlockKey>()
     private var areas: [BlockKey: Double] = [:]
+    private var drawn: [BlockKey: Int] = [:]
     private var fused = 0
 
     static func isSupported(face: Bool) -> Bool {
@@ -199,12 +200,13 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     private func refresh() {
-        // The nearest pieces first; what does not fit in this round waits for the next.
-        let now = Array(waiting.prefix(24))
+        // Pieces never drawn come first, then the ones drawn longest ago, so that none is left waiting.
+        let now = Array(waiting.sorted { (drawn[$0] ?? -1) < (drawn[$1] ?? -1) }.prefix(32))
+        for k in now { drawn[k] = fused }
         waiting.subtract(now)
         var parts: [(BlockKey, Mesh)] = []
         for k in now {
-            let m = volume.surface(chunk: k)
+            let m = volume.surface(chunk: k, minWeight: 0.6)
             areas[k] = m.area
             parts.append((k, m))
         }

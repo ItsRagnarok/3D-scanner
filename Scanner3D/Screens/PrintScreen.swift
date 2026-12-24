@@ -76,7 +76,7 @@ struct PrintScreen: View {
                     Menu { Picker("Imprimanta", selection: $printerName) { ForEach(Printer.all) { Text($0.name).tag($0.name) } } } label: { Text("\(Int(printer.x * 1000)) × \(Int(printer.y * 1000)) mm").fontWeight(.semibold).underline() }
                 }
                 Toggle(isOn: $plate) { Text("Bază plată de 3 mm").font(.subheadline) }.tint(.ink).frame(minHeight: 40)
-                HStack { Text("Material, estimat").font(.subheadline); Spacer(); Text(solid == nil ? "…" : "≈ \(grams) g").font(.subheadline.weight(.semibold)) }.frame(minHeight: 36)
+                HStack { Text("Material, estimat").font(.subheadline); Spacer(); Text(solid == nil ? "…" : grams.map { "≈ \($0) g" } ?? "–").font(.subheadline.weight(.semibold)) }.frame(minHeight: 36)
             }
             Button("Alege fișierul") { exporting = true }.buttonStyle(MainButton()).disabled(solid == nil)
         }
@@ -89,7 +89,10 @@ struct PrintScreen: View {
     }
 
     /// Shell of 1.2 mm and 15% infill for filament, solid for resin.
-    private var grams: Int {
+    private var grams: Int? {
+        // A tangled scan has no believable volume: better no number than a wrong one.
+        let b = mesh.bounds.size
+        guard volume > Double(b.x * b.y * b.z) * 0.02 else { return nil }
         let k = Double(scale), v = volume * k * k * k * 1e6, wall = min(v, area * k * k * 1e4 * 0.12)
         return max(1, Int(((material == .filament ? wall + (v - wall) * 0.15 : v) * material.density).rounded()))
     }
