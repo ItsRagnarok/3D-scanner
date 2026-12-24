@@ -1,0 +1,120 @@
+import SwiftUI
+import ScanCore
+
+/// What is being scanned. Each kind has its own look, its own advice and its own settings for the fusion.
+enum Subject: String, Codable, CaseIterable, Identifiable {
+    case building, model, person, room, object
+    var id: String { rawValue }
+
+    var name: String { ["Clădire", "Machetă", "Om", "Încăpere", "Obiect"][index] }
+    var what: String {
+        ["Case, fațade, monumente", "Machete de arhitectură, modele pe masă", "Corp întreg, bust sau doar fața", "Camere, apartamente, spații de lucru", "Vase, piese, jucării, sculpturi"][index]
+    }
+    var index: Int { Self.allCases.firstIndex(of: self)! }
+    var color: Color {
+        [Color(hex: 0x7DB9F5), Color(hex: 0xFFC933), Color(hex: 0xFF8468), Color(hex: 0xB9A3F7), Color(hex: 0xF7A1C4)][index]
+    }
+    var icon: String { ["building.columns", "building.2.crop.circle", "figure.stand", "sofa", "cube"][index] }
+    var range: String { ["1–5 m de perete", "30–80 cm", "1–2 m, fața la 30 cm", "Până la 5 m", "30–50 cm"][index] }
+    var how: String { ["LiDAR", "LiDAR", "LiDAR sau TrueDepth", "LiDAR", "LiDAR"][index] }
+
+    var prepTitle: String {
+        ["Mergi în jurul clădirii", "Fă două ture în jurul mesei", "Tu te miști, persoana nu", "Mergi pe lângă pereți", "Rotește-te în jurul obiectului"][index]
+    }
+    var tips: [String] {
+        switch self {
+        case .building: ["Ține telefonul la 3–5 m de perete.", "LiDAR-ul măsoară până la 5 m. Etajele de sus le prinzi de la balcon sau de pe schelă.", "Evită soarele direct, slăbește semnalul."]
+        case .model: ["Prima tură de sus, a doua la nivelul machetei.", "Mergi încet. Detaliile sub 1 cm se pierd.", "Plexiglasul și oglinzile ies prost. Dă-le jos dacă poți."]
+        case .person: ["Brațele puțin depărtate de corp, privirea înainte.", "Mergi încet, un cerc complet în jurul persoanei.", "Ridică telefonul la un moment dat, ca să prinzi și creștetul."]
+        case .room: ["Pornește din ușă și fă un tur complet.", "Aprinde lumina, telefonul își urmărește mai bine poziția.", "Oglinzile și geamurile mari păcălesc LiDAR-ul."]
+        case .object: ["Pune-l pe o masă goală, cu loc în jur.", "Trei ture încete: de jos, din față și de sus.", "Obiectele lucioase, transparente sau mai mici de 10 cm ies greu."]
+        }
+    }
+    static let faceTips = ["Ține telefonul la 30 cm, cu ecranul spre față.", "Întoarce capul încet: stânga, dreapta, sus, jos.", "Expresie neutră, părul dat la o parte."]
+
+    /// Scales offered in AR, as 1:n.
+    var scales: [Float] {
+        switch self {
+        case .building: [100, 50, 20]
+        case .model: [2, 1, 0.5]
+        case .person: [10, 5, 1]
+        case .room: [50, 20, 10]
+        case .object: [2, 1, 0.5]
+        }
+    }
+    /// First suggestion for the height of a print, in centimetres.
+    var printHeight: Double { [15, 12, 18, 6, 15][index] }
+    /// Rooms and facades are surfaces, not bodies: they get a wall instead of being filled in.
+    var isSurface: Bool { self == .room }
+}
+
+/// Settings of the fusion.
+struct Recipe {
+    var voxel: Float
+    var range: ClosedRange<Float>
+    /// Readings below this confidence (0–2) are dropped.
+    var confidence: UInt8
+    /// Radius and height of the space around the subject; nil scans everything in sight.
+    var reach: (radius: Float, height: Float)?
+    /// How far behind the point in the middle of the picture the subject's axis is.
+    var depth: Float = 0
+    var refines: Bool
+    var smoothing: Int
+
+    init(_ s: Subject, face: Bool) {
+        if face {
+            self.init(voxel: 0.0025, range: 0.15...0.7, confidence: 0, reach: (0.17, 0.42), depth: 0, refines: true, smoothing: 4)
+            return
+        }
+        switch s {
+        case .building: self.init(voxel: 0.04, range: 0.3...5, confidence: 1, reach: nil, refines: false, smoothing: 2)
+        case .room: self.init(voxel: 0.025, range: 0.3...5, confidence: 1, reach: nil, refines: false, smoothing: 2)
+        case .person: self.init(voxel: 0.008, range: 0.25...2.6, confidence: 2, reach: (0.65, 2.25), depth: 0.12, refines: true, smoothing: 4)
+        case .model: self.init(voxel: 0.005, range: 0.2...1.6, confidence: 2, reach: (0.75, 0.8), depth: 0.2, refines: true, smoothing: 3)
+        case .object: self.init(voxel: 0.004, range: 0.2...1.0, confidence: 2, reach: (0.3, 0.6), depth: 0.05, refines: true, smoothing: 4)
+        }
+    }
+
+    private init(voxel: Float, range: ClosedRange<Float>, confidence: UInt8, reach: (radius: Float, height: Float)?, depth: Float = 0, refines: Bool, smoothing: Int) {
+        self.voxel = voxel; self.range = range; self.confidence = confidence; self.reach = reach; self.depth = depth; self.refines = refines; self.smoothing = smoothing
+    }
+}
+
+/// What the scan is for. Decides which files are offered.
+enum Purpose: String, Codable, CaseIterable, Identifiable {
+    case print, cad, ar, art
+    var id: String { rawValue }
+    var name: String { switch self { case .print: "Printare 3D"; case .cad: "Arhitectură și CAD"; case .ar: "AR și prezentare"; case .art: "Blender și jocuri" } }
+    var short: String { switch self { case .print: "Print"; case .cad: "CAD"; case .ar: "AR"; case .art: "Blender" } }
+    var what: String {
+        switch self {
+        case .print: "Model închis, fără găuri, la scara ta"
+        case .cad: "Cote, secțiuni 2D și nor de puncte"
+        case .ar: "Îl trimiți și se vede direct pe telefon"
+        case .art: "Plasă ușoară, cu culori"
+        }
+    }
+    var icon: String { switch self { case .print: "printer.dotmatrix"; case .cad: "ruler"; case .ar: "arkit"; case .art: "cube.transparent" } }
+    var formats: [FileKind] { switch self { case .print: [.stl, .threeMF, .obj]; case .cad: [.dxf, .pdf, .points, .obj]; case .ar: [.usdz, .glb]; case .art: [.glb, .obj, .ply] } }
+}
+
+enum FileKind: String, Identifiable {
+    case stl, threeMF, obj, dxf, pdf, points, ply, usdz, glb
+    var id: String { rawValue }
+    var ext: String { switch self { case .threeMF: "3mf"; case .points: "ply"; default: rawValue } }
+    var label: String { ext.uppercased() }
+    var what: String {
+        switch self {
+        case .stl: "Doar forma, în milimetri. Se deschide în orice slicer."
+        case .threeMF: "Forma, culorile și mărimea în mm, într-un singur fișier."
+        case .obj: "Modelul 3D cu culori, pentru SketchUp, Rhino și Blender."
+        case .dxf: "Secțiuni 2D cotate, pentru AutoCAD și ArchiCAD."
+        case .pdf: "Aceleași secțiuni, la scară, gata de tipărit."
+        case .points: "Norul de puncte, cu culoare."
+        case .ply: "Plasă cu culori, pentru MeshLab și Blender."
+        case .usdz: "Pentru iPhone și iPad. Se deschide în AR din mesaj."
+        case .glb: "Pentru web, Android, Blender, Unity și Unreal."
+        }
+    }
+    var isDrawing: Bool { self == .dxf || self == .pdf }
+}

@@ -1,0 +1,53 @@
+import SceneKit
+import ScanCore
+
+extension SCNGeometrySource {
+    static func vectors(_ v: [Vec3], _ semantic: Semantic) -> SCNGeometrySource {
+        SCNGeometrySource(data: v.withUnsafeBytes { Data($0) }, semantic: semantic, vectorCount: v.count, usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: MemoryLayout<Vec3>.stride)
+    }
+}
+
+extension SCNGeometry {
+    static func surface(_ m: Mesh, colors: Bool = true) -> SCNGeometry {
+        var s: [SCNGeometrySource] = [.vectors(m.positions, .vertex), .vectors(m.normals(), .normal)]
+        if colors, m.colors.count == m.positions.count { s.append(.vectors(m.colors.map(linear), .color)) }
+        let e = SCNGeometryElement(data: m.indices.withUnsafeBytes { Data($0) }, primitiveType: .triangles, primitiveCount: m.triangleCount, bytesPerIndex: 4)
+        return SCNGeometry(sources: s, elements: [e])
+    }
+
+    static func points(_ p: [Vec3], colors: [Vec3], size: CGFloat) -> SCNGeometry {
+        let e = SCNGeometryElement(data: (0..<UInt32(p.count)).map { $0 }.withUnsafeBytes { Data($0) }, primitiveType: .point, primitiveCount: p.count, bytesPerIndex: 4)
+        e.pointSize = 0.01; e.minimumPointScreenSpaceRadius = size / 2; e.maximumPointScreenSpaceRadius = size / 2
+        let g = SCNGeometry(sources: [.vectors(p, .vertex), .vectors(colors, .color)], elements: [e])
+        g.materials = [.flat(.white)]
+        return g
+    }
+
+    static func lines(_ pairs: [Vec3], _ color: UIColor) -> SCNGeometry {
+        let e = SCNGeometryElement(data: (0..<UInt32(pairs.count)).map { $0 }.withUnsafeBytes { Data($0) }, primitiveType: .line, primitiveCount: pairs.count / 2, bytesPerIndex: 4)
+        let g = SCNGeometry(sources: [.vectors(pairs, .vertex)], elements: [e])
+        g.materials = [.flat(color)]
+        return g
+    }
+}
+
+/// SceneKit takes vertex colours as linear light.
+private let lightness: [Float] = (0..<256).map { let c = Float($0) / 255; return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+func linear(_ c: SIMD3<UInt8>) -> Vec3 { Vec3(lightness[Int(c.x)], lightness[Int(c.y)], lightness[Int(c.z)]) }
+
+extension SCNMaterial {
+    static func flat(_ c: UIColor) -> SCNMaterial {
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = c
+        return m
+    }
+}
+
+extension UIColor {
+    func scaled(_ k: CGFloat) -> UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        return UIColor(red: r * k, green: g * k, blue: b * k, alpha: a)
+    }
+}

@@ -1,0 +1,46 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    container: swift:6.0
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test -c release -Xswiftc -enable-testing --package-path ScanCore
+
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: App for iPhone, unsigned
+        run: |
+          xcodebuild -version
+          set -o pipefail
+          xcodebuild -project Scanner3D.xcodeproj -scheme Scanner3D -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | grep -E "error:|warning:|BUILD|^\*\*" 
+          mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/Scanner3D.app Payload/ && zip -qry Scanner3D-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: Scanner3D-unsigned, path: Scanner3D-unsigned.ipa }
+
+  screens:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: App for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project Scanner3D.xcodeproj -scheme Scanner3D -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES build | grep -E "error:|BUILD|^\*\*"
+      - name: Pictures of every screen
+        run: bash Tools/screens.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screens, path: screens }
