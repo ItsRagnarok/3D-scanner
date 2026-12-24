@@ -26,7 +26,9 @@ extension SCNGeometry {
         let uv = SCNGeometrySource(data: m.uv.withUnsafeBytes { Data($0) }, semantic: .texcoord, vectorCount: m.uv.count, usesFloatComponents: true, componentsPerVector: 2, bytesPerComponent: 4, dataOffset: 0, dataStride: 8)
         let e = SCNGeometryElement(data: (0..<UInt32(mesh.indices.count)).map { $0 }.withUnsafeBytes { Data($0) }, primitiveType: .triangles, primitiveCount: mesh.triangleCount, bytesPerIndex: 4)
         let g = SCNGeometry(sources: [.vectors(mesh.indices.map { mesh.positions[Int($0)] }, .vertex), .vectors(mesh.indices.map { n[Int($0)] }, .normal), uv], elements: [e]), mat = SCNMaterial()
-        mat.lightingModel = .constant // the light is already in the picture
+        // The light is already in the picture; a little shading from the viewer's side keeps the shape readable.
+        mat.lightingModel = .constant
+        mat.shaderModifiers = [.fragment: "_output.color.rgb *= 0.78 + 0.3 * clamp(dot(normalize(_surface.normal), normalize(float3(0.25, 0.55, 0.8))), 0.0, 1.0);"]
         mat.diffuse.contents = image
         mat.diffuse.mipFilter = .linear; mat.diffuse.maxAnisotropy = 8
         mat.diffuse.wrapS = .clamp; mat.diffuse.wrapT = .clamp

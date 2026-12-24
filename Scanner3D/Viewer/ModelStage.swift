@@ -215,10 +215,14 @@ extension Subject {
 }
 
 enum Snapshot {
+    private static let turn = NSLock()
+
     /// The picture for the library.
     static func png(_ m: Model, subject: Subject) -> Data? { png(m.mesh, subject: subject, painted: SCNGeometry.painted(m)) }
 
     static func png(_ m: Mesh, subject: Subject, look: Look = .color, square: Bool = false, painted: SCNGeometry? = nil) -> Data? {
+        // SceneKit can crash when two renderers are made at the same moment.
+        turn.lock(); defer { turn.unlock() }
         let r = SCNRenderer(device: nil), s = ModelStage()
         s.show(m, look: look, inside: subject == .room, ground: !square, painted: painted)
         s.frame(aspect: square ? 1 : 1.4, fill: square ? 0.92 : 0.78, yaw: 0.55, pitch: subject.pitch)
