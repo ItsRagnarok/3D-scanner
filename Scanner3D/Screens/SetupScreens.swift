@@ -100,6 +100,12 @@ struct PrepareScreen: View {
             Orbit(subject: subject, face: face).accessibilityHidden(true)
             Panel {
                 Text(face ? "Întoarce capul încet" : subject.prepTitle).font(.title.bold())
+                HStack {
+                    VStack(alignment: .leading) { Text("Distanța perfectă").fontWeight(.semibold); Text("Vibrează când ieși din ea").font(.footnote) }
+                    Spacer()
+                    Text(subject.reach(face: face).text).font(.title3.bold())
+                }
+                .padding(.horizontal, 16).padding(.vertical, 11).background(RoundedRectangle(cornerRadius: 20).fill(subject.color))
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(face ? Subject.faceTips : subject.tips, id: \.self) { t in
                         HStack(alignment: .top, spacing: 12) {

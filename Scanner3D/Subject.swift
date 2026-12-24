@@ -15,22 +15,34 @@ enum Subject: String, Codable, CaseIterable, Identifiable {
         [Color(hex: 0x7DB9F5), Color(hex: 0xFFC933), Color(hex: 0xFF8468), Color(hex: 0xB9A3F7), Color(hex: 0xF7A1C4)][index]
     }
     var icon: String { ["building.columns", "building.2.crop.circle", "figure.stand", "sofa", "cube"][index] }
-    var range: String { ["1–5 m de perete", "30–80 cm", "1–2 m, fața la 30 cm", "Până la 5 m", "30–50 cm"][index] }
+    var range: String { ["2–4 m de perete", "40–80 cm", "1–1,5 m, fața la 30 cm", "1,5–3 m de perete", "30–50 cm"][index] }
     var how: String { ["LiDAR", "LiDAR", "LiDAR sau TrueDepth", "LiDAR", "LiDAR"][index] }
 
     var prepTitle: String {
-        ["Mergi în jurul clădirii", "Fă două ture în jurul mesei", "Tu te miști, persoana nu", "Mergi pe lângă pereți", "Rotește-te în jurul obiectului"][index]
+        ["Mergi în jurul clădirii", "Fă două ture în jurul mesei", "Tu te miști, persoana nu", "Mergi pe lângă pereți", "Ocolește obiectul încet"][index]
     }
     var tips: [String] {
         switch self {
-        case .building: ["Ține telefonul la 3–5 m de perete.", "LiDAR-ul măsoară până la 5 m. Etajele de sus le prinzi de la balcon sau de pe schelă.", "Evită soarele direct, slăbește semnalul."]
+        case .building: ["LiDAR-ul măsoară până la 5 m. Etajele de sus le prinzi de la balcon sau de pe schelă.", "Evită soarele direct, slăbește semnalul."]
         case .model: ["Prima tură de sus, a doua la nivelul machetei.", "Mergi încet, cu lumină bună. Așa ies și detaliile mici.", "Plexiglasul și oglinzile ies prost. Dă-le jos dacă poți."]
         case .person: ["Brațele puțin depărtate de corp, privirea înainte.", "Lumină bună și mers încet, un cerc complet.", "Ridică telefonul la un moment dat, ca să prinzi și creștetul."]
         case .room: ["Pornește din ușă și fă un tur complet.", "Aprinde lumina, telefonul își urmărește mai bine poziția.", "Oglinzile și geamurile mari păcălesc LiDAR-ul."]
         case .object: ["Pune-l pe o masă goală, cu loc în jur.", "Trei ture încete: de jos, din față și de sus.", "Obiectele lucioase, transparente sau mai mici de 10 cm ies greu."]
         }
     }
-    static let faceTips = ["Ține telefonul la 30 cm, cu ecranul spre față.", "Întoarce capul încet: stânga, dreapta, sus, jos.", "Expresie neutră, părul dat la o parte."]
+    static let faceTips = ["Ține telefonul cu ecranul spre față.", "Stânga, dreapta, sus, jos, cu expresie neutră."]
+
+    /// Where the sensor is most exact and the pictures show most, without losing sight of the whole.
+    func reach(face: Bool) -> Reach {
+        if face { return Reach(0.15, 0.25, 0.4, 0.6) }
+        switch self {
+        case .building: return Reach(1, 2, 4, 5)
+        case .model: return Reach(0.22, 0.4, 0.8, 1.4)
+        case .person: return Reach(0.5, 1, 1.5, 2.3)
+        case .room: return Reach(0.6, 1.5, 3, 4.8)
+        case .object: return Reach(0.2, 0.3, 0.5, 0.9)
+        }
+    }
 
     /// Scales offered in AR, as 1:n.
     var scales: [Float] {

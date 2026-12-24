@@ -7,6 +7,8 @@ import ScanCore
 enum Demo {
     private static let env = ProcessInfo.processInfo.environment
     static let screen = env["DEMO_SCREEN"] ?? ""
+    /// How much farther than right the phone stands: 1 is perfect.
+    static let distance = Float(env["DEMO_DISTANCE"] ?? "") ?? 1
     static let subject = Subject(rawValue: env["DEMO_SUBJECT"] ?? "") ?? .person
     private static var on: Bool { env["DEMO_SCREEN"] != nil }
 

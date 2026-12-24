@@ -150,3 +150,27 @@ extension Mesh {
         return out
     }
 }
+
+extension Mesh {
+    /// Splits every triangle in four, for detail finer than the mesh could hold. Shapes stay the same until something moves the new points.
+    public func subdivided() -> Mesh {
+        var out = self, middle = [UInt64: UInt32](minimumCapacity: indices.count / 2)
+        let colored = colors.count == positions.count
+        out.indices.removeAll(keepingCapacity: true)
+        out.indices.reserveCapacity(indices.count * 4)
+        func mid(_ a: UInt32, _ b: UInt32) -> UInt32 {
+            let k = UInt64(min(a, b)) << 32 | UInt64(max(a, b))
+            if let m = middle[k] { return m }
+            let m = UInt32(out.positions.count)
+            out.positions.append((positions[Int(a)] + positions[Int(b)]) / 2)
+            if colored { out.colors.append(blend(colors[Int(a)], colors[Int(b)], 0.5)) }
+            middle[k] = m
+            return m
+        }
+        for t in 0..<triangleCount {
+            let a = indices[t * 3], b = indices[t * 3 + 1], c = indices[t * 3 + 2], ab = mid(a, b), bc = mid(b, c), ca = mid(c, a)
+            out.indices += [a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca]
+        }
+        return out
+    }
+}

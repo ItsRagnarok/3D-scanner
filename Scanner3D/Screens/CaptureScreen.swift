@@ -8,6 +8,8 @@ struct CaptureScreen: View {
     @EnvironmentObject private var library: Library
     @StateObject private var session: ScanSession
     @State private var onlyLidar = true
+    @AppStorage("vibrates") private var vibrates = true
+    @AppStorage("beeps") private var beeps = false
     @State private var step: Int?
     @State private var progress: Mesh?
     @State private var leaving = false
@@ -26,6 +28,7 @@ struct CaptureScreen: View {
         }
         .statusBarHidden(step == nil)
         .onAppear { session.open(); start() }
+        .onChange(of: [vibrates, beeps], initial: true) { session.buzzer.vibrates = vibrates; session.buzzer.beeps = beeps }
         .onDisappear { session.close() }
         .alert("Nu a ieșit", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil; done(nil) } })) { Button("Am înțeles") {} } message: { Text(problem ?? "") }
     }
@@ -33,24 +36,33 @@ struct CaptureScreen: View {
     private var live: some View {
         ZStack {
             LiveView(session: session).ignoresSafeArea()
+            if session.phase != .paused, let r = session.reading { GuideOverlay(reading: r, reach: session.reach, color: subject.color) }
             VStack {
                 HStack {
                     round("xmark", "Închide") { if session.phase == .aiming { done(nil) } else { leaving = true } }
                     Spacer()
                     HStack(spacing: 9) {
-                        Circle().fill(subject.color).frame(width: 10, height: 10)
-                        Text((session.face ? "TrueDepth: " : "LiDAR: ") + (session.distance.map(Format.length) ?? "–")).font(.subheadline.weight(.semibold)).monospacedDigit()
+                        Circle().fill(session.reading?.color(subject.color) ?? .gray).frame(width: 10, height: 10)
+                        Text((session.face ? "TrueDepth: " : "LiDAR: ") + (session.reading.map { Format.near($0.distance) } ?? "–")).font(.subheadline.weight(.semibold)).monospacedDigit()
                     }
                     .foregroundStyle(.white).padding(.horizontal, 18).frame(height: 46).background(Capsule().fill(Color.ink))
                     Spacer()
                     round(onlyLidar ? "eye" : "circle.grid.3x3.fill", onlyLidar ? "Arată imaginea camerei" : "Arată doar ce vede LiDAR-ul") { onlyLidar.toggle(); session.stage.onlyLidar = onlyLidar }
                 }
                 .padding(.horizontal, 16)
-                Spacer()
-                if session.phase == .aiming, session.recipe.reach != nil, !session.face {
-                    Image(systemName: "plus").font(.title.weight(.light)).foregroundStyle(.white).frame(width: 74, height: 74).overlay(Circle().strokeBorder(.white, lineWidth: 2))
+                HStack {
                     Spacer()
+                    Menu {
+                        Toggle("Vibrații", systemImage: "iphone.radiowaves.left.and.right", isOn: $vibrates)
+                        Toggle("Sunete", systemImage: "speaker.wave.2", isOn: $beeps)
+                    } label: {
+                        Image(systemName: vibrates ? "iphone.radiowaves.left.and.right" : beeps ? "speaker.wave.2.fill" : "bell.slash").font(.body.weight(.semibold))
+                            .foregroundStyle(vibrates || beeps ? Color.ink : .white).frame(width: 46, height: 46).background(Circle().fill(vibrates || beeps ? .white : Color.ink))
+                    }
+                    .accessibilityLabel("Avertizări prin vibrații și sunete")
                 }
+                .padding(.horizontal, 16).padding(.top, 6)
+                Spacer()
                 controls
             }
         }
@@ -114,11 +126,11 @@ struct CaptureScreen: View {
         if session.phase == .paused, session.hint != .done { return "Pauză" }
         switch session.hint {
         case .aim: return session.face ? "Privește spre telefon" : session.recipe.reach == nil ? "Îndreaptă telefonul spre perete" : "Pune cercul pe \(session.subject == .person ? "persoană" : session.subject == .model ? "machetă" : "obiect")"
-        case .go: return "Continuă la fel"
+        case .go: return "Distanță perfectă"
+        case .dark: return "Prea întuneric"
         case .floor: return session.subject == .person ? "Arată-mi podeaua" : "Arată-mi masa"
         case .slower: return "Mai încet"
-        case .closer: return "Apropie-te"
-        case .farther: return "Depărtează-te puțin"
+        case .closer, .farther: return session.reading?.advice ?? "Potrivește distanța"
         case .lost: return "Am pierdut poziția"
         case .faceLost: return "Nu văd fața"
         case .full: return "Memorie plină"
@@ -127,11 +139,14 @@ struct CaptureScreen: View {
         }
     }
     private var detail: String {
-        if session.phase == .aiming { return "Apoi apasă butonul din mijloc." }
+        if session.phase == .aiming { return session.reading?.zone == .perfect ? "Apasă butonul din mijloc ca să începi." : "Distanța perfectă e \(session.reach.text)." }
         if session.phase == .paused, session.hint != .done { return "Apasă butonul ca să continui de unde ai rămas." }
         switch session.hint {
         case .floor: return "Coboară telefonul o clipă, apoi încadrează din nou."
         case .slower: return "La viteza asta cadrele nu se potrivesc între ele."
+        case .dark: return "Aprinde o lumină, altfel se pierd detaliile și culoarea."
+        case .closer: return "Prea departe. Distanța perfectă e \(session.reach.text)."
+        case .farther: return "Prea aproape. Distanța perfectă e \(session.reach.text)."
         case .lost: return "Îndreaptă telefonul spre o zonă deja scanată."
         case .faceLost: return "Ține fața în cadru, cu lumină pe ea."
         case .full: return "Apasă Gata ca să construiesc modelul."
@@ -209,7 +224,7 @@ private struct ProcessView: View {
                     }
                     .foregroundStyle(i <= step ? Color.ink : Color(hex: 0x6A6C74))
                 }
-                Text("Durează cam un minut. Totul se calculează pe telefon.").font(.footnote).foregroundStyle(Color.quiet)
+                Text("Durează un minut sau două. Totul se calculează pe telefon.").font(.footnote).foregroundStyle(Color.quiet)
             }
         }
         .foregroundStyle(Color.ink)

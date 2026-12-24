@@ -78,6 +78,8 @@ enum Format {
         if m >= 0.1 { return decimal(Double(m) * 100, 1) + " cm" }
         return decimal(Double(m) * 1000, 0) + " mm"
     }
+    /// Short, for a number that changes all the time.
+    static func near(_ m: Float) -> String { m >= 1 ? decimal(Double(m), 1) + " m" : "\(Int((m * 100).rounded())) cm" }
     static func decimal(_ v: Double, _ places: Int) -> String { v.formatted(.number.precision(.fractionLength(places)).locale(Locale(identifier: "ro_RO"))) }
     static func count(_ n: Int) -> String { n.formatted(.number.locale(Locale(identifier: "ro_RO"))) }
     static func scale(_ s: Float) -> String { s < 1 ? "1:\(Int((1 / s).rounded()))" : s == s.rounded() ? "\(Int(s)):1" : decimal(Double(s), 1) + ":1" }

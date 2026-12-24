@@ -92,3 +92,20 @@ public enum Relief {
         return (out, moved)
     }
 }
+
+extension Relief {
+    /// The whole way from the sensor's surface to the fine one, lining up the photos before each round.
+    /// Two wide rounds take out the errors that a depth sensor repeats in every frame, which no amount of averaging removes;
+    /// the next ones bring out ever smaller relief.
+    /// - Parameter load: pixels of a photo, `detailed` for the comparison and small for lining up.
+    public static func refine(_ mesh: Mesh, photos: inout [Photo], reach: Float, pixel: Float, slack: Float, load: (_ photo: Int, _ detailed: Bool) -> Pixels?, progress: (Double) -> Void = { _ in }) -> Mesh {
+        var m = mesh
+        let rounds: [(reach: Float, pixel: Float)] = [(2.3, 2.6), (2.3, 2.6), (1, 1.2), (0.5, 0.9)]
+        for (i, r) in rounds.enumerated() {
+            progress(Double(i) / Double(rounds.count))
+            Align.run(&photos, on: m, slack: slack, load: { load($0, false) }, iterations: i == 0 ? 24 : 12)
+            m = carve(m, photos: photos, load: { load($0, true) }, reach: reach * r.reach, spacing: pixel * r.pixel, slack: slack).mesh
+        }
+        return m
+    }
+}

@@ -11,10 +11,10 @@ echo "phone $phone"
 xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b > /dev/null
 xcrun simctl install "$phone" "$app"
 export SIMCTL_CHILD_DEMO_OUT="$PWD/screens"
-shot() { # screen subject seconds [purpose]
-  SIMCTL_CHILD_DEMO_SCREEN=$1 SIMCTL_CHILD_DEMO_SUBJECT=$2 SIMCTL_CHILD_DEMO_PURPOSE=${4:-print} xcrun simctl launch --terminate-running-process "$phone" $id > /dev/null || echo "FAILED to launch $1"
+shot() { # screen subject seconds [purpose] [distance]
+  SIMCTL_CHILD_DEMO_SCREEN=$1 SIMCTL_CHILD_DEMO_SUBJECT=$2 SIMCTL_CHILD_DEMO_PURPOSE=${4:-print} SIMCTL_CHILD_DEMO_DISTANCE=${5:-1} xcrun simctl launch --terminate-running-process "$phone" $id > /dev/null || echo "FAILED to launch $1"
   sleep "$3"
-  xcrun simctl io "$phone" screenshot --type=jpeg "screens/$1-$2.jpg" > /dev/null 2>&1
+  xcrun simctl io "$phone" screenshot --type=jpeg "screens/$1-$2${5:+-$5}.jpg" > /dev/null 2>&1
   xcrun simctl spawn "$phone" launchctl list 2>/dev/null | grep -q "$id" && echo "ok $1 $2" || echo "CRASHED $1 $2"
 }
 shot home person 12
@@ -26,6 +26,8 @@ shot prepare person 7
 shot prepare room 7
 shot prepare building 7
 shot capture person 22
+shot capture person 14 print 1.7
+shot capture object 14 print 0.6
 shot process person 130
 shot capture room 20
 shot color building 8

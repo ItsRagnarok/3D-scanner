@@ -8,7 +8,7 @@ import ScanCore
 final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @unchecked Sendable {
     enum Phase { case aiming, scanning, paused }
     enum Trouble: Equatable { case noCamera, noSensor, failed(String) }
-    enum Hint { case aim, go, floor, slower, closer, farther, lost, faceLost, full, nearly, done }
+    enum Hint { case aim, go, floor, dark, slower, closer, farther, lost, faceLost, full, nearly, done }
 
     struct Result { var model: Model; var hasFloor: Bool; var photos: [KeptPhoto]; var folder: URL; var frames: Data }
 
@@ -21,7 +21,8 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
     @Published private(set) var covered = [Bool](repeating: false, count: sectors)
     /// Where the phone is on the coverage ring, in radians.
     @Published private(set) var heading: Float = 0
-    @Published private(set) var distance: Float?
+    /// How far the subject is, and whether that is right.
+    @Published private(set) var reading: DistanceGuide.Reading?
     /// Square metres scanned so far.
     @Published private(set) var area = 0.0
     @Published private(set) var hint = Hint.aim
@@ -32,6 +33,8 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
     let recipe: Recipe
     let stage: LiveStage
     let ar = ARSession()
+    let reach: Reach
+    @MainActor let buzzer = Buzzer()
 
     private let frames = DispatchQueue(label: "scan.frames", qos: .userInteractive)
     private let work = DispatchQueue(label: "scan.fusion", qos: .userInitiated)
@@ -42,6 +45,10 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
     private var volume: Volume
     private var tracker = Tracker()
     private var running = false
+    private var paused = false
+    private var guide: DistanceGuide
+    private var pulse = Pulse()
+    private var lastGuide = 0.0
     private var region: Region?
     private var ground: Float?
     private var lastPose: (Pose, Double)?
@@ -62,9 +69,11 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
         #endif
     }
 
-    init(subject: Subject, face: Bool) {
+    @MainActor init(subject: Subject, face: Bool) {
         self.subject = subject; self.face = face
         recipe = Recipe(subject, face: face)
+        reach = subject.reach(face: face)
+        guide = DistanceGuide(reach)
         volume = Volume(voxel: recipe.voxel)
         stage = LiveStage(tint: UIColor(subject.color))
         super.init()
@@ -97,6 +106,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
 
     @MainActor func close() {
         ar.pause()
+        buzzer.stop()
         holdColours(false)
         work.async { self.running = false }
         UIApplication.shared.isIdleTimerDisabled = false
@@ -106,7 +116,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
         phase = phase == .scanning ? .paused : .scanning
         let on = phase == .scanning
         holdColours(true)
-        work.async { self.running = on; self.lastPose = nil }
+        work.async { self.running = on; self.paused = !on; self.lastPose = nil }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 
@@ -141,13 +151,14 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
         if case .normal = frame.camera.trackingState { lost = false } else { lost = true }
         var depth: DepthFrame?, toWorld = matrix_identity_float4x4
         if face { if let (d, m) = DepthReader.face(frame) { depth = d; toWorld = m } } else { depth = DepthReader.lidar(frame) }
+        let dark = (frame.lightEstimate?.ambientIntensity ?? 1000) < 220
         let time = frame.timestamp, picture = frame.capturedImage, shot: Shot? = depth.map { d in
             let k = frame.camera.intrinsics, size = frame.camera.imageResolution
             let p = Photo(width: Int(size.width), height: Int(size.height), fx: k.columns.0.x, fy: k.columns.1.y, cx: k.columns.2.x, cy: k.columns.2.y, pose: d.pose)
             return Shot(photo: p, sharp: PhotoKeeper.sharpness(picture), encode: { PhotoKeeper.jpeg(picture) })
         }
         work.async {
-            self.take(depth, shot: shot, toWorld: toWorld, lost: lost && !self.face, time: time)
+            self.take(depth, shot: shot, toWorld: toWorld, lost: lost && !self.face, dark: dark, time: time)
             self.busy.withLock { $0 = false }
         }
     }
@@ -158,21 +169,23 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
     }
 
     func sessionWasInterrupted(_ session: ARSession) {
-        work.async { self.running = false }
+        work.async { self.running = false; self.paused = true }
         DispatchQueue.main.async { if self.phase == .scanning { self.phase = .paused } }
     }
 
     // MARK: Fusion, on `work`
 
-    private func take(_ frame: DepthFrame?, shot: Shot?, toWorld: simd_float4x4, lost: Bool, time: Double) {
+    private func take(_ frame: DepthFrame?, shot: Shot?, toWorld: simd_float4x4, lost: Bool, dark: Bool = false, time: Double) {
         guard var f = frame, !lost else {
             let h: Hint = face ? .faceLost : .lost
-            DispatchQueue.main.async { self.hint = h; self.distance = nil }
+            _ = guide.update(nil, dt: 0)
+            DispatchQueue.main.async { self.hint = h; self.reading = nil }
             return
         }
         let raw = f
         f.clean(minConfidence: recipe.confidence, range: recipe.range)
-        let middle = raw.centerDistance
+        let middle = raw.centerDistance, reading = guide.update(raw.subjectDistance(in: region), dt: Float(time - lastGuide))
+        lastGuide = time
         var next: Hint = running ? .go : .aim, pose = f.pose
 
         // While aiming, remember where the floor is: it may be out of sight when the scan starts.
@@ -190,16 +203,16 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
                 if recipe.refines { pose = tracker.track(f, in: volume); f.pose = pose }
                 volume.integrate(f)
                 store(f)
-                if var s = shot { s.photo.pose = pose; keeper.offer(s.photo, frame: fused, sharp: s.sharp, distance: middle ?? 1, encode: s.encode) }
+                if var s = shot { s.photo.pose = pose; keeper.offer(s.photo, frame: fused, sharp: s.sharp, distance: reading?.distance ?? middle ?? 1, encode: s.encode) }
                 fused += 1
                 waiting.formUnion(volume.takeChanges())
                 if fused % 3 == 0 { refresh() }
             } else if middle != nil { next = .floor }
         }
-        if next == .go || next == .aim, let middle, recipe.reach != nil {
-            if middle > recipe.range.upperBound * 0.85 { next = .closer } else if middle < recipe.range.lowerBound * 1.1 { next = .farther }
-        }
-        report(pose, middle: middle, hint: next)
+        if next == .go || next == .aim, let reading, reading.zone != .perfect { next = reading.zone == .near ? .farther : .closer }
+        else if next == .go, dark { next = .dark }
+        if !paused, let beat = pulse.next(reading, tooFast: next == .slower, at: time) { DispatchQueue.main.async { self.buzzer.play(beat) } }
+        report(pose, reading: reading, hint: next)
         stage.show(points: raw, toWorld: Pose(toWorld), correction: tracker.correction, range: recipe.range)
     }
 
@@ -252,7 +265,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
         stage.show(parts)
     }
 
-    private func report(_ pose: Pose, middle: Float?, hint: Hint) {
+    private func report(_ pose: Pose, reading: DistanceGuide.Reading?, hint: Hint) {
         let back = pose.z // points from the scene to the phone
         let angle: Float
         if subject == .room { angle = atan2(-back.x, -back.z) }
@@ -261,7 +274,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
         let mark = running && (region != nil || recipe.reach == nil) && hint != .slower && hint != .full, total = areas.values.reduce(0, +)
         DispatchQueue.main.async {
             self.heading = angle
-            self.distance = middle
+            self.reading = reading
             self.area = total
             if mark {
                 let mid = Int((angle / (2 * .pi) * Float(Self.sectors)).rounded(.down)), wide = self.subject == .room ? 2 : 1
@@ -313,12 +326,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
         if kept.count > 5 {
             let folder = keeper.folder, files = kept.map(\.file), width = kept.count <= 50 ? 1920 : kept.count <= 90 ? 1440 : 1080
             var photos = kept.map(\.photo)
-            Align.run(&photos, on: m, slack: slack) { Studio.pixels(folder.appending(path: files[$0]), width: 960) }
-            for pass in 0..<2 {
-                let fine: Float = pass == 0 ? 1 : 0.5
-                m = Relief.carve(m, photos: photos, load: { Studio.pixels(folder.appending(path: files[$0]), width: width) }, reach: r.relief * fine, spacing: r.pixel * (pass == 0 ? 1.3 : 1) * (1920 / Float(width)), slack: slack).mesh
-                if pass == 0 { Align.run(&photos, on: m, slack: slack, load: { Studio.pixels(folder.appending(path: files[$0]), width: 960) }, iterations: 10) }
-            }
+            m = Relief.refine(m, photos: &photos, reach: r.relief, pixel: r.pixel * (1920 / Float(width)), slack: slack, load: { Studio.pixels(folder.appending(path: files[$0]), width: $1 ? width : 960) })
             for i in kept.indices { kept[i].photo = photos[i] }
         }
 
@@ -346,7 +354,7 @@ extension ScanSession {
         var i = 0
         func next() {
             guard trouble == nil else { return }
-            let a = Float(i) * 0.035 + 0.4, mid = Vec3(b.center.x, room ? 1.4 : b.center.y, b.center.z), far = room ? 0 : max(b.size.y * 0.95, max(b.size.x, b.size.z) * 1.1) + b.size.z / 2
+            let a = Float(i) * 0.035 + 0.4, mid = Vec3(b.center.x, room ? 1.4 : b.center.y, b.center.z), far = room ? 0 : (reach.from + reach.to) / 2 * Demo.distance + b.size.z / 2
             let pose = room ? Pose.looking(from: mid, to: mid + Vec3(sin(a), -0.15, cos(a))) : Pose.looking(from: mid + Vec3(sin(a) * far, b.size.y * 0.12, cos(a) * far), to: mid)
             var f = DepthFrame(width: w, height: h, depth: Array(repeating: 0, count: w * h), fx: fx, fy: fx, cx: Float(w) / 2 - 0.5, cy: Float(h) / 2 - 0.5, pose: pose)
             let cam = f

@@ -35,7 +35,8 @@ final class QualityTests: XCTestCase {
     }
 
     /// Depth from the sensor: blurred between its few laser dots, with slow waves and grain on top, and a pose that is a bit off.
-    static func depth(_ pose: Pose, _ seed: inout SplitMix) -> DepthFrame {
+    /// `bias` is the error that a real sensor repeats in every frame, so that averaging cannot remove it.
+    static func depth(_ pose: Pose, _ seed: inout SplitMix, bias: Float = 0) -> DepthFrame {
         let w = 192, h = 144, f: Float = 160
         var d = march(pose, w, h, f)
         for _ in 0..<3 {
@@ -49,6 +50,10 @@ final class QualityTests: XCTestCase {
         }
         let a = (0..<4).map { _ in Float.random(in: 0...6.28, using: &seed) }
         for y in 0..<h { for x in 0..<w where d[y * w + x] > 0 { d[y * w + x] += 0.0035 * sin(Float(x) * 0.09 + a[0]) * sin(Float(y) * 0.11 + a[1]) + Float.random(in: -0.003...0.003, using: &seed) } }
+        if bias > 0 { for y in 0..<h { for x in 0..<w where d[y * w + x] > 0 {
+            let k = d[y * w + x], p = pose.apply(Vec3((Float(x) - Float(w) / 2 + 0.5) / f * k, -(Float(y) - Float(h) / 2 + 0.5) / f * k, -k))
+            d[y * w + x] += bias * (0.4 + sin(p.x * 23 + 1) * sin(p.y * 19) * cos(p.z * 21))
+        } } }
         return DepthFrame(width: w, height: h, depth: d, fx: f, fy: f, cx: Float(w) / 2 - 0.5, cy: Float(h) / 2 - 0.5, pose: pose)
     }
 
@@ -203,5 +208,49 @@ final class QualityTests: XCTestCase {
             let b = score("shake \(shake) polish \(rounds)", y)
             XCTAssertLessThan(b.mean, a.mean)
         } }
+    }
+
+    /// The sensor itself is wrong by several millimetres, the same way in every frame.
+    func testBiasedSensor() {
+        var seed = SplitMix(s: 21), t = Date()
+        func lap(_ s: String) { print("TIME", s, Date().timeIntervalSince(t)); t = Date() }
+        let region = Region(center: .zero, radius: 0.3, bottom: -0.02, top: 0.5), live = Volume(voxel: 0.004, region: region)
+        var tracker = Tracker(), stored: [StoredFrame] = [], drift = Pose(), truth: [Pose] = []
+        for i in 0..<120 {
+            let a = Float(i) / 120 * 4 * .pi, real = Pose.looking(from: Vec3(sin(a) * 0.55, i < 60 ? 0.25 : 0.5, cos(a) * 0.55), to: Vec3(0, 0.2, 0))
+            var f = Self.depth(real, &seed, bias: 0.008)
+            f.clean(minConfidence: 0, range: 0.1...1.2)
+            drift = Self.jitter(0.0006, &seed) * drift
+            f.pose = drift * real
+            f.pose = tracker.track(f, in: live)
+            live.integrate(f)
+            stored.append(StoredFrame(f, id: i)); truth.append(real)
+        }
+        var m = Polish.run(&stored, coarse: 0.004, fine: 0.003, region: region).surface(minWeight: 0.5)
+        m.removeCrumbs(); m.smooth(passes: 2)
+        func shoot(_ w: Int) -> ([Photo], [Pixels]) {
+            let h = w * 3 / 4, f = Float(w) / 1.2
+            var start: [Photo] = [], images: [Pixels] = []
+        for i in stride(from: 0, to: 120, by: 4) {
+            let z = Self.march(truth[i], w, h, f)
+            var rgb = [UInt8](repeating: 0, count: w * h * 3)
+            rgb.withUnsafeMutableBufferPointer { o in
+                let o = o.baseAddress!
+                parallel(h) { v in for u in 0..<w { let d = z[v * w + u]; if d > 0 {
+                    let c = Self.paint(truth[i].apply(Vec3((Float(u) - Float(w) / 2 + 0.5) / f * d, -(Float(v) - Float(h) / 2 + 0.5) / f * d, -d)))
+                    for k in 0..<3 { o[(v * w + u) * 3 + k] = UInt8(max(0, min(255, c[k]))) }
+                } } }
+            }
+            start.append(Photo(width: w, height: h, fx: f, fy: f, cx: Float(w) / 2 - 0.5, cy: Float(h) / 2 - 0.5, pose: stored[i].pose)); images.append(Pixels(width: w, height: h, rgb: rgb))
+        }
+            return (start, images)
+        }
+        let (start, images) = shoot(960)
+        lap("setup")
+        var photos = start
+        let rough = score("biased lidar", m), out = Relief.refine(m, photos: &photos, reach: 0.006, pixel: 0.0008, slack: 0.01, load: { i, _ in images[i] }), fine = score("refined     ", out)
+        lap("refine")
+        XCTAssertLessThan(fine.mean, rough.mean * 0.42)
+        XCTAssertGreaterThan(fine.folds, 0.9)
     }
 }
