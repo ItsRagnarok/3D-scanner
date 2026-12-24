@@ -26,7 +26,7 @@ shot prepare person 7
 shot prepare room 7
 shot prepare building 7
 shot capture person 22
-shot process person 38
+shot process person 130
 shot capture room 20
 shot color building 8
 shot points model 8
@@ -42,6 +42,6 @@ shot print building 14
 shot export person 8
 shot files person 12
 shot files building 12
-shot process room 38
+shot process object 130
 cp ~/Library/Logs/DiagnosticReports/Scanner3D*.ips screens/ 2>/dev/null
 ls screens
