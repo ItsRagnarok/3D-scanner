@@ -1,0 +1,1 @@
+Prima versiune de probă. Încearcă un om întreg cu LiDAR, apoi exportă STL-ul.

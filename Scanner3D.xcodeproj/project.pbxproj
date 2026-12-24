@@ -110,6 +110,7 @@
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "3D Scanner";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.graphics-design";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Senzorul LiDAR merge prin cameră. Imaginea rămâne pe telefon și dă doar culoarea modelului.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -134,6 +135,7 @@
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "3D Scanner";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.graphics-design";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Senzorul LiDAR merge prin cameră. Imaginea rămâne pe telefon și dă doar culoarea modelului.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

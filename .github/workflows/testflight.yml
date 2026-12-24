@@ -1,0 +1,53 @@
+# Signs the app and uploads it to TestFlight.
+# Runs when TestFlight/WhatToTest.ro.txt changes, or by hand once this file is on the main branch.
+# Needs four repository secrets: APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 (the whole .p8 file).
+name: testflight
+on:
+  push:
+    branches: [main, claude/nice-pasteur-gqmbta]
+    paths: [TestFlight/WhatToTest.ro.txt]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: testflight
+jobs:
+  upload:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Test the geometry
+        run: swift test -c release -Xswiftc -enable-testing --package-path ScanCore
+      - name: Archive
+        run: |
+          set -o pipefail
+          # Not signed here: Apple signs at export, with a certificate it keeps itself, so none is stored in this repository.
+          xcodebuild archive -project Scanner3D.xcodeproj -scheme Scanner3D -destination 'generic/platform=iOS' -archivePath build/Scanner3D.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }}.${{ github.run_attempt }} | grep -E "error:|ARCHIVE"
+          plutil -p build/Scanner3D.xcarchive/Products/Applications/Scanner3D.app/Info.plist | grep -E "CFBundle(Identifier|Version|ShortVersion)|Encryption|DTSDKName"
+          ls build/Scanner3D.xcarchive/Products/Applications/Scanner3D.app/PrivacyInfo.xcprivacy
+      - name: Sign and upload
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          for v in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+            if [ -z "${!v}" ]; then echo "::warning::Secret $v is missing. The archive was built but not uploaded."; missing=1; fi
+          done
+          [ -n "${missing:-}" ] && exit 0
+          umask 077
+          key="$RUNNER_TEMP/key.p8"; trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$ASC_KEY_P8" > "$key"
+          options="$RUNNER_TEMP/options.plist"
+          plutil -create xml1 "$options"
+          plutil -insert method -string app-store-connect "$options"
+          plutil -insert destination -string upload "$options"
+          plutil -insert signingStyle -string automatic "$options"
+          plutil -insert teamID -string "$APPLE_TEAM_ID" "$options"
+          plutil -insert uploadSymbols -bool true "$options"
+          plutil -insert manageAppVersionAndBuildNumber -bool false "$options"
+          xcodebuild -exportArchive -archivePath build/Scanner3D.xcarchive -exportOptionsPlist "$options" -exportPath build/export \
+            -allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"

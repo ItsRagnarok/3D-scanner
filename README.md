@@ -4,6 +4,8 @@ Aplicație nativă pentru iPhone Pro (LiDAR, de la 12 Pro încoace, iOS 17+) car
 
 ## Instalare pe iPhone
 
+**Prin TestFlight:** workflow-ul `testflight` semnează și urcă aplicația de fiecare dată când se schimbă `TestFlight/WhatToTest.ro.txt`. Are nevoie de patru secrete în repo: `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (cheie App Store Connect cu rol Admin).
+
 **Cu un Mac:** deschide `Scanner3D.xcodeproj` în Xcode 16 sau mai nou, alege contul tău Apple la *Signing & Capabilities → Team*, conectează telefonul și apasă Run. Pe telefon pornește *Setări → Intimitate și securitate → Mod dezvoltator*. Cu un cont gratuit aplicația merge 7 zile, apoi o instalezi din nou.
 
 **Fără Mac:** fiecare versiune este compilată automat pe GitHub. Din *Actions → build → Artifacts* descarci `Scanner3D-unsigned` și îl instalezi cu un program de tip Sideloadly sau AltStore, cu contul tău Apple.
