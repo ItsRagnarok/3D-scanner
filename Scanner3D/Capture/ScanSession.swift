@@ -10,7 +10,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
     enum Trouble: Equatable { case noCamera, noSensor, failed(String) }
     enum Hint { case aim, go, floor, dark, up, down, slower, closer, farther, lost, faceLost, full, nearly, done }
 
-    struct Result { var model: Model; var hasFloor: Bool; var photos: [KeptPhoto]; var folder: URL; var frames: Data }
+    struct Result { var model: Model; var hasFloor: Bool; var photos: [KeptPhoto]; var folder: URL; var frames: Data; var diary: Data }
 
     /// A camera picture that came with a depth frame.
     struct Shot { var photo: Photo; var sharp: Float; var encode: () -> Data? }
@@ -59,6 +59,9 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
     private var areas: [BlockKey: Double] = [:]
     private var drawn: [BlockKey: Int] = [:]
     private var fused = 0
+    private var lostFrames = 0
+    /// What happened during the scan, for finding out later why it went the way it did.
+    private var diary = Diary()
     private let keeper = PhotoKeeper()
     /// Every frame that was fused, for the second pass.
     private var stored: [StoredFrame] = []
@@ -205,6 +208,8 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
             else if tooFast { next = .slower }
             else if prepare(f, middle: middle) {
                 if recipe.refines { pose = tracker.track(f, in: volume); f.pose = pose }
+                // A frame that does not fit would leave a second, shifted surface.
+                if tracker.isLost { lostFrames += 1; report(pose, reading: reading, fits: nil, hint: .lost); showPoints(raw, toWorld); return }
                 volume.integrate(f)
                 store(f)
                 if var s = shot { s.photo.pose = pose; keeper.offer(s.photo, frame: fused, sharp: s.sharp, distance: reading?.distance ?? middle ?? 1, encode: s.encode) }
@@ -216,7 +221,12 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
         if next == .go || next == .aim, let reading, reading.zone != .perfect { next = reading.zone == .near ? .farther : .closer }
         else if next == .go, dark { next = .dark }
         if !paused, let beat = pulse.next(reading, tooFast: next == .slower, at: time) { DispatchQueue.main.async { self.buzzer.play(beat) } }
+        if running { diary.note(at: time, distance: reading?.distance, zone: reading?.zone, hint: next) }
         report(pose, reading: reading, fits: running && !face ? region.flatMap(raw.fits) : nil, hint: next)
+        showPoints(raw, toWorld)
+    }
+
+    private func showPoints(_ raw: DepthFrame, _ toWorld: simd_float4x4) {
         stage.show(points: raw, toWorld: Pose(toWorld), correction: tracker.correction, range: recipe.range)
     }
 
@@ -275,7 +285,7 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
         if subject == .room { angle = atan2(-back.x, -back.z) }
         else if let c = region?.center { angle = atan2(pose.t.x - c.x, pose.t.z - c.z) }
         else { angle = atan2(back.x, back.z) }
-        let mark = running && (region != nil || recipe.reach == nil) && hint != .slower && hint != .full, total = areas.values.reduce(0, +)
+        let mark = running && (region != nil || recipe.reach == nil) && hint != .slower && hint != .full && hint != .lost, total = areas.values.reduce(0, +)
         DispatchQueue.main.async {
             self.heading = angle
             self.reading = reading
@@ -311,7 +321,9 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
     }
 
     private func build(step: @escaping (Int, Mesh?) -> Void) -> Result? {
-        func say(_ n: Int, _ m: Mesh?) { DispatchQueue.main.async { step(n, m) } }
+        let begun = Date()
+        var stamps: [Double] = []
+        func say(_ n: Int, _ m: Mesh?) { stamps.append(Date().timeIntervalSince(begun)); DispatchQueue.main.async { step(n, m) } }
         let r = recipe
         keeper.close()
         guard fused > 0 else { return nil }
@@ -351,9 +363,11 @@ final class ScanSession: NSObject, ObservableObject, ARSessionDelegate, @uncheck
         for i in kept.indices { kept[i].photo.pose.t += shift }
         for i in stored.indices { stored[i].pose.t += shift }
         let model = Studio.paint(m, kept, folder: keeper.folder, slack: slack) ?? Model(mesh: m)
+        stamps.append(Date().timeIntervalSince(begun))
+        diary.finish(subject: subject.rawValue + (face ? "-face" : ""), fused: fused, lost: lostFrames, jumps: tracker.rejected, photos: kept.count, triangles: model.mesh.triangleCount, stages: stamps)
         let frames = StoredFrame.pack(stored)
         stored = []
-        return Result(model: model, hasFloor: onFloor && ground != nil, photos: kept, folder: keeper.folder, frames: frames)
+        return Result(model: model, hasFloor: onFloor && ground != nil, photos: kept, folder: keeper.folder, frames: frames, diary: diary.encoded())
     }
 }
 

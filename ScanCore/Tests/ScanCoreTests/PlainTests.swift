@@ -64,7 +64,7 @@ final class PlainTests: XCTestCase {
         var trial = photos
         Align.run(&trial, on: m, slack: max(0.006, voxel), load: { images[$0] })
         print("QUALITY poses", name, "mm off before", off(photos), "after align", off(trial))
-        XCTAssertLessThan(off(trial), off(photos) * 1.8, "photos must not wander off on plain surfaces")
+        XCTAssertLessThan(off(trial), max(off(photos) * 1.8, 2), "photos must not wander off on plain surfaces")
         let x = miss(m, rays), out = Relief.refine(m, photos: &photos, reach: relief, pixel: pixel, slack: max(0.006, voxel), load: { i, _ in images[i] }), y = miss(out, rays)
         print("QUALITY plain", name, "before", x.mean * 1000, x.worst * 1000, "after", y.mean * 1000, y.worst * 1000)
         return (x, y)

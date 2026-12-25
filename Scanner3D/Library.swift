@@ -49,12 +49,21 @@ final class Library: ObservableObject {
     /// The photos of a scan, for painting it again.
     func album(_ s: Scan) -> Album { Album(folder: folder(s).appending(path: "photos"), slack: max(0.006, s.voxel)) }
 
-    /// Everything the sensors gave, in one zip, for finding out why a scan went wrong.
+    func hasSources(_ s: Scan) -> Bool { FileManager.default.fileExists(atPath: folder(s).appending(path: "frames.bin").path) }
+
+    /// What the sensors gave, small enough to send: depth packed tight, photos at a third of their size, and the diary of the scan.
     func raw(_ s: Scan) async throws -> URL {
         let dir = folder(s), album = album(s), to = FileManager.default.temporaryDirectory.appending(path: Files.safe(s.title) + "-brut.zip")
         return try await Task.detached(priority: .userInitiated) {
-            var files = ["scan.json", "frames.bin", "mesh.s3d"].compactMap { n in (try? Data(contentsOf: dir.appending(path: n))).map { (n, $0) } }
-            for n in ["photos.json"] + album.photos.map(\.file) { if let d = try? Data(contentsOf: album.folder.appending(path: n)) { files.append(("photos/" + n, d)) } }
+            var files = ["scan.json", "diary.json", "frames.bin", "mesh.s3d"].compactMap { n in (try? Data(contentsOf: dir.appending(path: n))).map { (n, $0) } }
+            files = files.map { n, d in n.hasSuffix(".json") ? (n, d) : (try? (d as NSData).compressed(using: .zlib) as Data).map { (n + ".z", $0) } ?? (n, d) }
+            if let d = try? Data(contentsOf: album.folder.appending(path: "photos.json")) { files.append(("photos/photos.json", d)) }
+            for p in album.photos {
+                autoreleasepool {
+                    let url = album.folder.appending(path: p.file)
+                    if let small = Studio.small(url, width: 1280) { files.append(("photos/" + p.file, small)) }
+                }
+            }
             try Export.bundle(files).write(to: to, options: .atomic)
             return to
         }.value
@@ -63,7 +72,7 @@ final class Library: ObservableObject {
     func picture(_ s: Scan) -> UIImage? { UIImage(contentsOfFile: folder(s).appending(path: "picture.png").path) }
 
     /// Adds a scan, or replaces the one with the same id.
-    func save(_ s: Scan, model: Model? = nil, sources: (photos: [KeptPhoto], folder: URL, frames: Data)? = nil) async throws {
+    func save(_ s: Scan, model: Model? = nil, sources: (photos: [KeptPhoto], folder: URL, frames: Data, diary: Data)? = nil) async throws {
         let dir = folder(s), subject = s.subject
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try await Task.detached(priority: .userInitiated) {
@@ -83,6 +92,7 @@ final class Library: ObservableObject {
                 try fm.moveItem(at: sources.folder, to: to)
                 try JSONEncoder().encode(sources.photos).write(to: to.appending(path: "photos.json"))
                 try sources.frames.write(to: dir.appending(path: "frames.bin"))
+                try sources.diary.write(to: dir.appending(path: "diary.json"))
             }
         }.value
         try JSONEncoder().encode(s).write(to: dir.appending(path: "scan.json"), options: .atomic)

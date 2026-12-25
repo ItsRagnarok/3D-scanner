@@ -7,6 +7,8 @@ public struct Photo: Sendable, Codable {
     public var pose: Pose
     /// Brightness that evens this picture out with the others.
     public var gain: Vec3 = Vec3(1, 1, 1)
+    /// How crisp the picture is compared with the others, about 1. Nil when unknown.
+    public var crispness: Float?
 
     public init(width: Int, height: Int, fx: Float, fy: Float, cx: Float, cy: Float, pose: Pose) {
         self.width = width; self.height = height; self.fx = fx; self.fy = fy; self.cx = cx; self.cy = cy; self.pose = pose
@@ -148,6 +150,42 @@ struct DepthMap: Sendable {
             let w = photo.width
             let k = y * w + x, near = q.z - slack
             return z[k] >= near && z[k - 2] >= near && z[k + 2] >= near && z[k - 2 * w] >= near && z[k + 2 * w] >= near
+        }
+    }
+}
+
+/// The light of a photo without its detail: averages of 16 × 16 pixels.
+struct Glow: Sendable {
+    let width, height: Int
+    private var v: [SIMD3<Float>]
+    private static let block = 16
+
+    init(_ px: Pixels) {
+        let k = Self.block, w = max(1, px.width / k), h = max(1, px.height / k)
+        width = w; height = h
+        var out = [SIMD3<Float>](repeating: .zero, count: w * h)
+        px.rgb.withUnsafeBufferPointer { s in
+            out.withUnsafeMutableBufferPointer { o in
+                let o = o.baseAddress!
+                parallel(h) { y in
+                    for x in 0..<w {
+                        var sum = SIMD3<Int32>.zero
+                        for j in stride(from: 0, to: k, by: 2) { for i in stride(from: 0, to: k, by: 2) { let q = ((y * k + j) * px.width + x * k + i) * 3; sum &+= SIMD3(Int32(s[q]), Int32(s[q + 1]), Int32(s[q + 2])) } }
+                        o[y * w + x] = SIMD3<Float>(sum) / Float(k * k / 4)
+                    }
+                }
+            }
+        }
+        v = out
+    }
+
+    /// At a place given in photo pixels.
+    @inline(__always) func at(_ x: Float, _ y: Float) -> SIMD3<Float> {
+        let fx = max(0, min(Float(width) - 1.001, (x + 0.5) / 16 - 0.5)), fy = max(0, min(Float(height) - 1.001, (y + 0.5) / 16 - 0.5)), i = Int(fx), j = Int(fy), a = fx - Float(i), b = fy - Float(j)
+        return v.withUnsafeBufferPointer { v in
+            let k = j * width + i, r = i + 1 < width ? 1 : 0, d = j + 1 < height ? width : 0
+            let top = v[k] * (1 - a) + v[k + r] * a, low = v[k + d] * (1 - a) + v[k + d + r] * a
+            return top * (1 - b) + low * b
         }
     }
 }

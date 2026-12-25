@@ -62,25 +62,61 @@ public struct Tracker {
     /// What has to be added to ARKit's pose.
     public private(set) var correction = Pose()
     public private(set) var rejected = 0
+    /// True when this frame does not fit what was scanned, and should not be fused.
+    public private(set) var isLost = false
     /// Largest believable change between two frames.
     var maxStep: Float = 0.012, maxTurn: Float = 0.02
+    private var misses = 0
 
     public init() {}
 
-    /// Returns the corrected pose of this frame. Call before fusing it.
+    /// Returns the corrected pose of this frame. Call before fusing it, and do not fuse it when `isLost` is true afterwards.
     public mutating func track(_ frame: DepthFrame, in volume: Volume) -> Pose {
         let guess = correction * frame.pose
-        guard volume.frames > 0, let better = volume.refine(frame, from: guess) else { return guess }
+        isLost = false
+        guard volume.frames > 0, let before = volume.mismatch(frame, at: guess), let better = volume.refine(frame, from: guess) else { return guess }
         let change = better * guess.inverse
         // Measured where the subject is, not at the world's origin.
-        let at = guess.apply(Vec3(0, 0, -1)), moved = length(change.apply(at) - at)
-        guard moved < maxStep, change.rotationAngle < maxTurn else { rejected += 1; return guess }
+        let at = guess.apply(Vec3(0, 0, -1)), moved = length(change.apply(at) - at), turned = change.rotationAngle
+        if moved >= maxStep || turned >= maxTurn {
+            // Too much for a drift. Either the match is wrong, or ARKit has just corrected itself and the whole world shifted by some centimetres.
+            // A real shift makes the frame fit clearly better, and keeps doing so.
+            misses += 1; rejected += 1
+            let after = volume.mismatch(better, frame) ?? 1
+            guard misses >= 2, moved < 0.08, turned < 0.12, after < before * 0.7, after < volume.truncation * 0.3 else {
+                isLost = before > volume.truncation * 0.3
+                return guess
+            }
+        }
+        misses = 0
         correction = change * correction
         // The gyroscope knows the heading better than a round torso does: turns fade out, shifts stay.
         let pivot = correction.inverse.apply(at), turn = correction.rotationVector * 0.95, r = Pose(rotation: turn, translation: .zero)
         correction = Pose(x: r.x, y: r.y, z: r.z, t: at - r.rotate(pivot))
         return better
     }
+}
+
+extension Volume {
+    /// Typical distance between a depth image and the surface fused so far. Readings that find no surface nearby count as far off.
+    func mismatch(_ frame: DepthFrame, at pose: Pose) -> Float? {
+        var e: [Float] = []
+        let step = max(1, frame.width / 48)
+        for v in stride(from: step / 2, to: frame.height, by: step) {
+            for u in stride(from: step / 2, to: frame.width, by: step) {
+                let d = frame.depth[v * frame.width + u]
+                guard d > 0 else { continue }
+                let p = pose.apply(frame.cameraPoint(u, v, d))
+                if let region, !region.contains(p) { continue }
+                if let s = sample(p) { e.append(abs(s.distance)) }
+                else if let c = cell(Int32((p.x / voxel).rounded(.down)), Int32((p.y / voxel).rounded(.down)), Int32((p.z / voxel).rounded(.down))), c.pointee.weight > 0.5 { e.append(truncation) }
+            }
+        }
+        guard e.count > 80 else { return nil }
+        e.sort()
+        return e[e.count * 6 / 10]
+    }
+    func mismatch(_ pose: Pose, _ frame: DepthFrame) -> Float? { mismatch(frame, at: pose) }
 }
 
 /// Solves a small linear system by Gaussian elimination with pivoting.

@@ -200,7 +200,7 @@ struct CaptureScreen: View {
             }
             let f = Date().formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "ro_RO")))
             let scan = Scan(title: "\(session.face ? "Față" : subject.name), \(f)", subject: subject, purpose: purpose, size: r.model.mesh.bounds.size, voxel: session.recipe.voxel, hasFloor: r.hasFloor)
-            do { try await library.save(scan, model: r.model, sources: (r.photos, r.folder, r.frames)); done(scan) } catch { problem = "Nu am putut salva modelul: \(error.localizedDescription)" }
+            do { try await library.save(scan, model: r.model, sources: (r.photos, r.folder, r.frames, r.diary)); done(scan) } catch { problem = "Nu am putut salva modelul: \(error.localizedDescription)" }
         }
     }
 }

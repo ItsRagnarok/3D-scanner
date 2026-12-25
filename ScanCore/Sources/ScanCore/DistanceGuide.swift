@@ -68,7 +68,7 @@ public struct Pulse: Sendable {
             if r.zone == .perfect { last = time; return first ? nil : .arrived }
         }
         if tooFast { guard time - last > 1.1 else { return nil }; last = time; return .tooFast }
-        guard r.zone != .perfect, time - since > 0.35 else { return nil } // a short slip is not worth a buzz
+        guard r.zone != .perfect, time - since > 0.6, r.strength > 0.08 else { return nil } // a short or slight slip is not worth a buzz
         let pause = r.zone == .near ? 0.42 - 0.3 * Double(r.strength) : 1.1 - 0.45 * Double(r.strength)
         guard time - last >= pause else { return nil }
         last = time

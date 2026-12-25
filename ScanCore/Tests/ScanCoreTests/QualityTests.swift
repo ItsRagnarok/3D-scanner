@@ -139,7 +139,8 @@ final class QualityTests: XCTestCase {
         lap("photos")
         func paintError(_ m: Mesh, _ photos: [Photo], _ name: String) -> Float {
             let p = Painter(m, side: 1024)
-            for (q, im) in zip(photos, images) { p.add(q, im, slack: 0.008) }
+            p.plan(photos, slack: 0.008)
+            for (i, q) in photos.enumerated() { p.add(q, images[i], index: i, slack: 0.008) }
             let (skin, out) = p.finish()
             var e: Float = 0, n: Float = 0, gain: Float = 0, base: Float = 0
             var pairs: [(Vec3, Vec3)] = []
@@ -151,7 +152,10 @@ final class QualityTests: XCTestCase {
                 pairs.append((got, want)); gain += want.x; base += got.x
             }
             for (g, w) in pairs { e += abs(g.x * gain / base - w.x); n += 1 }
-            print("QUALITY paint", name, e / n, "of 255, texel", p.texel * 1000, "mm")
+            // Contrast that survived: 1 is as crisp as the thing itself, less is blurred.
+            let mg = pairs.reduce(Vec3.zero) { $0 + $1.0 } / n, mw = pairs.reduce(Vec3.zero) { $0 + $1.1 } / n
+            let crisp = (pairs.reduce(Float(0)) { let d = $1.0 - mg; return $0 + dot(d, d) } / pairs.reduce(Float(0)) { let d = $1.1 - mw; return $0 + dot(d, d) }).squareRoot()
+            print("QUALITY paint", name, "crisp", crisp, e / n, "of 255, texel", p.texel * 1000, "mm")
             return e / n
         }
         let rough = m.simplified(to: 40_000), before2 = paintError(rough, photos, "before align")
@@ -174,7 +178,8 @@ final class QualityTests: XCTestCase {
         XCTAssertLessThan(paintError(light, photos2, "after relief2"), after)
         if let dir = ProcessInfo.processInfo.environment["SCAN_OUT"] {
             let p = Painter(light, side: 1024)
-            for (q, im) in zip(photos2, images) { p.add(q, im, slack: 0.006) }
+            p.plan(photos2, slack: 0.006)
+            for (i, q) in photos2.enumerated() { p.add(q, images[i], index: i, slack: 0.006) }
             let (skin, out) = p.finish(), u = URL(fileURLWithPath: dir)
             try before.encoded().write(to: u.appendingPathComponent("before.s3d")); try out.encoded().write(to: u.appendingPathComponent("after.s3d"))
             try Data(skin.rgba).write(to: u.appendingPathComponent("skin.rgba"))

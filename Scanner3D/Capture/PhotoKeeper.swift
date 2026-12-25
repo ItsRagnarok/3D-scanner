@@ -14,6 +14,7 @@ struct KeptPhoto: Codable {
 final class PhotoKeeper {
     let folder: URL
     private(set) var kept: [KeptPhoto] = []
+    private var sharps: [Float] = []
     private var last: Pose?
     private var best: (sharp: Float, frame: Int, photo: Photo, encode: () -> Data?)?
     private let writer = DispatchQueue(label: "scan.photos", qos: .utility)
@@ -39,12 +40,17 @@ final class PhotoKeeper {
         best = nil
         last = b.photo.pose
         let name = String(format: "%03d.jpg", kept.count), url = folder.appending(path: name)
+        sharps.append(b.sharp)
         kept.append(KeptPhoto(file: name, frame: b.frame, photo: b.photo))
         writer.async { autoreleasepool { try? b.encode()?.write(to: url) } }
     }
 
     /// Waits until everything is on disk.
-    func close() { writer.sync {} }
+    func close() {
+        writer.sync {}
+        guard let middle = sharps.sorted().dropFirst(sharps.count / 2).first, middle > 0 else { return }
+        for i in kept.indices { kept[i].photo.crispness = (sharps[i] / middle).squareRoot() }
+    }
 
     private static let context = CIContext()
     static func jpeg(_ b: CVPixelBuffer) -> Data? {
@@ -69,6 +75,12 @@ final class PhotoKeeper {
 
 /// The slow, careful work on photos: reading them and painting models with them.
 enum Studio {
+    static func small(_ url: URL, width: Int) -> Data? {
+        guard let s = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let im = CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: width] as CFDictionary) else { return nil }
+        return UIImage(cgImage: im).jpegData(compressionQuality: 0.75)
+    }
+
     static func pixels(_ url: URL, width: Int) -> Pixels? {
         autoreleasepool {
             guard let s = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -95,10 +107,11 @@ enum Studio {
         guard !kept.isEmpty, !mesh.isEmpty else { return nil }
         let painter = Painter(mesh, side: side)
         var used = 0
-        for k in kept {
+        painter.plan(kept.map(\.photo), slack: slack)
+        for (i, k) in kept.enumerated() {
             let long = max(k.photo.width, k.photo.height)
             guard let px = pixels(folder.appending(path: k.file), width: long) else { continue }
-            painter.add(k.photo, px, slack: slack)
+            painter.add(k.photo, px, index: i, slack: slack)
             used += 1
         }
         guard used > 0 else { return nil }

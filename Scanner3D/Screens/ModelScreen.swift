@@ -9,6 +9,8 @@ struct ModelScreen: View {
     @State private var painting = false
     @State private var raw: URL?
     @State private var packing = false
+    @State private var asking = false
+    @AppStorage("calmed") private var calmed = ""
     @State private var stage = ModelStage()
     @State private var look = Look.color
     @State private var tool: Tool?
@@ -26,6 +28,15 @@ struct ModelScreen: View {
                 if model == nil { ProgressView().controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity) }
                 else { ModelCanvas(stage: stage, pitch: scan.subject.pitch) }
                 if painting || packing { ProgressView(painting ? "Pun culorile din nou…" : "Adun datele…").padding(18).background(RoundedRectangle(cornerRadius: 20).fill(.white)) }
+            }
+            if library.hasSources(scan), calmed != scan.id.uuidString, model != nil {
+                HStack(spacing: 12) {
+                    Text("Nu a ieșit bine?").fontWeight(.semibold)
+                    Spacer()
+                    Button("Trimite-o pentru reglaj") { asking = true }.fontWeight(.semibold).underline().frame(minHeight: 44)
+                    Button { calmed = scan.id.uuidString } label: { Image(systemName: "xmark").frame(width: 32, height: 44) }.accessibilityLabel("Ascunde")
+                }
+                .font(.subheadline).foregroundStyle(look.isDark ? .white : Color.ink).padding(.horizontal, 20).padding(.bottom, 4)
             }
             Panel(spacing: 14) {
                 Choice(options: Look.allCases.map { ($0, $0.name) }, value: $look)
@@ -48,10 +59,7 @@ struct ModelScreen: View {
                     Picker("Scop", selection: $scan.purpose) { ForEach(Purpose.allCases) { Text($0.name).tag($0) } }
                     Button("Redenumește", systemImage: "pencil") { title = scan.title; renaming = true }
                     Button("Exportă alt fișier", systemImage: "square.and.arrow.up") { tool = .export }
-                    Button("Trimite datele brute", systemImage: "waveform.path.ecg") {
-                        packing = true
-                        Task { raw = try? await library.raw(scan); packing = false }
-                    }
+                    if library.hasSources(scan) { Button("Trimite scanarea pentru reglaj", systemImage: "wrench.adjustable") { asking = true } }
                 } label: { Label("Mai multe", systemImage: "ellipsis") }
             }
         }
@@ -72,6 +80,9 @@ struct ModelScreen: View {
         }
         .onChange(of: look) { redraw() }
         .onChange(of: scan.purpose) { Task { try? await library.save(scan) } }
+        .confirmationDialog("Fișierul conține forma scanată și fotografiile făcute în timpul scanării. Trimite-l doar cui ai încredere.", isPresented: $asking, titleVisibility: .visible) {
+            Button("Pregătește fișierul") { packing = true; Task { raw = try? await library.raw(scan); packing = false } }
+        }
         .sheet(item: $raw) { ShareSheet(url: $0).presentationDetents([.medium, .large]) }
         .alert("Nume", isPresented: $renaming) {
             TextField("Nume", text: $title)

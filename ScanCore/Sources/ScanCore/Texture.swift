@@ -19,7 +19,13 @@ public final class Painter {
     private var cells: [Cell]
     /// Size of one texel on the surface, in metres.
     public let texel: Float
+    /// Light, averaged over all photos that see a spot, and detail, from the one photo that sees it best.
+    /// Averaging the detail too would blur it, because no two photos line up to the last pixel.
     private var sum: [SIMD4<Float>]
+    private var detail: [SIMD4<Int16>]
+    private var maps: [DepthMap] = []
+    /// The chosen photo of each triangle, or -1.
+    private var choice: [Int16]
 
     public init(_ m: Mesh, side: Int = 4096) {
         mesh = m; normals = m.normals(); self.side = side
@@ -63,6 +69,57 @@ public final class Painter {
             odd.toggle()
         }
         sum = [SIMD4<Float>](repeating: .zero, count: side * side)
+        detail = [SIMD4<Int16>](repeating: .zero, count: side * side)
+        choice = [Int16](repeating: -1, count: n)
+    }
+
+    /// Decides which photo paints which part. Neighbours prefer the same photo, so there are few seams, and they fall where two photos are equally good.
+    public func plan(_ photos: [Photo], slack: Float) {
+        let n = mesh.triangleCount, best = 6, chunk = 512
+        maps = photos.map { DepthMap(mesh, $0.scaled(width: min($0.width, 640))) }
+        var views = [Int16](repeating: -1, count: n * best), score = [Float](repeating: 0, count: n * best)
+        views.withUnsafeMutableBufferPointer { views in score.withUnsafeMutableBufferPointer { score in
+            let views = views.baseAddress!, score = score.baseAddress!
+            parallel((n + chunk - 1) / chunk) { q in
+                for t in (q * chunk)..<min(n, (q + 1) * chunk) {
+                    let (a, b, c) = mesh.triangle(t), p = [mesh.positions[a], mesh.positions[b], mesh.positions[c]], mid = (p[0] + p[1] + p[2]) / 3, face = normalize(normals[a] + normals[b] + normals[c])
+                    for (i, f) in photos.enumerated() {
+                        let to = f.pose.t - mid, d = length(to), cosine = dot(face, to) / d
+                        guard cosine > 0.25, p.allSatisfy({ maps[i].sees($0, slack: slack) }) else { continue }
+                        let s = f.project(mid), wide = Float(f.width), tall = Float(f.height)
+                        let margin: Float = min(min(s.x, s.y), min(wide - s.x, tall - s.y))
+                        let edge: Float = min(1, margin / wide * 12)
+                        guard edge > 0 else { continue }
+                        // Pixels per area seen, times how crisp the picture is.
+                        var v = cosine * edge / d
+                        v *= max(0.3, min(1.3, f.crispness ?? 1))
+                        var k = best - 1
+                        guard v > score[t * best + k] else { continue }
+                        while k > 0, score[t * best + k - 1] < v { score[t * best + k] = score[t * best + k - 1]; views[t * best + k] = views[t * best + k - 1]; k -= 1 }
+                        score[t * best + k] = v; views[t * best + k] = Int16(i)
+                    }
+                }
+            }
+        } }
+        for t in 0..<n { choice[t] = views[t * best] }
+        // Triangles across each edge.
+        var beside = [Int32](repeating: -1, count: n * 3), open = [UInt64: Int32](minimumCapacity: n * 2)
+        for t in 0..<n { for e in 0..<3 {
+            let a = mesh.indices[t * 3 + e], b = mesh.indices[t * 3 + (e + 1) % 3], k = UInt64(min(a, b)) << 32 | UInt64(max(a, b))
+            if let o = open.removeValue(forKey: k) { beside[t * 3 + e] = o / 3; beside[Int(o)] = Int32(t) } else { open[k] = Int32(t * 3 + e) }
+        } }
+        for _ in 0..<24 {
+            let now = choice
+            for t in 0..<n where now[t] >= 0 {
+                var top: Float = -1
+                for k in 0..<best where views[t * best + k] >= 0 {
+                    let v = views[t * best + k]
+                    var s = score[t * best + k] / score[t * best]
+                    for e in 0..<3 { let o = beside[t * 3 + e]; if o >= 0, now[Int(o)] == v { s += 0.3 } }
+                    if s > top { top = s; choice[t] = v }
+                }
+            }
+        }
     }
 
     /// Calls `body` with each texel of a triangle and its weights for the three corners. Margin texels get weights slightly outside.
@@ -80,43 +137,64 @@ public final class Painter {
     }
 
     /// Adds one photo.
-    public func add(_ photo: Photo, _ px: Pixels, slack: Float) {
-        let p = photo.scaled(width: px.width), map = DepthMap(mesh, p.scaled(width: min(px.width, 960))), n = mesh.triangleCount, chunk = 512
-        let w = Float(px.width), h = Float(px.height)
+    /// - Parameter index: its place in the list given to `plan`.
+    public func add(_ photo: Photo, _ px: Pixels, index: Int, slack: Float) {
+        let view = photo.scaled(width: px.width), glow = Glow(px), n = mesh.triangleCount, chunk = 512
         sum.withUnsafeMutableBufferPointer { sum in
-            let sum = sum.baseAddress!
-            px.rgb.withUnsafeBufferPointer { rgb in
-                parallel((n + chunk - 1) / chunk) { q in
-                    for t in (q * chunk)..<min(n, (q + 1) * chunk) {
-                        let (a, b, c) = mesh.triangle(t), pa = mesh.positions[a], pb = mesh.positions[b], pc = mesh.positions[c]
-                        let mid = (pa + pb + pc) / 3, face = normalize(cross(pb - pa, pc - pa)), to = p.pose.t - mid, l = length(to)
-                        guard dot(face, to) / l > 0.12 else { continue }
-                        let va = map.sees(pa, slack: slack), vb = map.sees(pb, slack: slack), vc = map.sees(pc, slack: slack)
-                        guard va || vb || vc else { continue }
-                        let na = normals[a], nb = normals[b], nc = normals[c], whole = va && vb && vc
-                        texels(t) { at, k in
-                            let pos = pa * k.x + pb * k.y + pc * k.z
-                            if !whole, !map.sees(pos, slack: slack) { return }
-                            let s = p.project(pos)
-                            guard s.x >= 1, s.y >= 1, s.x < w - 2, s.y < h - 2 else { return }
-                            let view = p.pose.t - pos, d = length(view), cosine = dot(na * k.x + nb * k.y + nc * k.z, view) / d
-                            guard cosine > 0.1 else { return }
-                            // Close and head-on wins by a wide margin: averaging many views would blur.
-                            let edge = min(1, min(s.x, s.y, w - s.x, h - s.y) / 60)
-                            var g = cosine * cosine / d
-                            g *= g; g *= g; g *= edge
-                            let i = Int(s.x), j = Int(s.y), u = s.x - Float(i), v = s.y - Float(j), o = (j * px.width + i) * 3, r = px.width * 3
-                            var color = SIMD4<Float>(0, 0, 0, 1)
-                            for ch in 0..<3 {
-                                let top = Float(rgb[o + ch]) * (1 - u) + Float(rgb[o + 3 + ch]) * u, low = Float(rgb[o + r + ch]) * (1 - u) + Float(rgb[o + r + 3 + ch]) * u
-                                color[ch] = min(255, (top * (1 - v) + low * v) * photo.gain[ch])
-                            }
-                            sum[at] += color * g
-                        }
+            detail.withUnsafeMutableBufferPointer { detail in
+                px.rgb.withUnsafeBufferPointer { rgb in
+                    let s = sum.baseAddress!, d = detail.baseAddress!, c = rgb.baseAddress!
+                    parallel((n + chunk - 1) / chunk) { (q: Int) -> Void in
+                        for t in (q * chunk)..<min(n, (q + 1) * chunk) { self.paint(t, index: index, view, glow, c, slack, s, d) }
                     }
                 }
             }
         }
+    }
+
+    private func paint(_ t: Int, index: Int, _ p: Photo, _ glow: Glow, _ rgb: UnsafePointer<UInt8>, _ slack: Float, _ sum: UnsafeMutablePointer<SIMD4<Float>>, _ detail: UnsafeMutablePointer<SIMD4<Int16>>) {
+        let (a, b, c) = mesh.triangle(t), pa = mesh.positions[a], pb = mesh.positions[b], pc = mesh.positions[c]
+        let mid = (pa + pb + pc) / 3, face = normalize(cross(pb - pa, pc - pa)), to = p.pose.t - mid
+        let mine = choice[t] == Int16(index), map = maps[index]
+        guard mine || dot(face, to) / length(to) > 0.12 else { return }
+        let va = map.sees(pa, slack: slack), vb = map.sees(pb, slack: slack), vc = map.sees(pc, slack: slack)
+        guard va || vb || vc else { return }
+        let na = normals[a], nb = normals[b], nc = normals[c], whole = va && vb && vc
+        let w = Float(p.width), h = Float(p.height), row = p.width * 3
+        texels(t) { (at: Int, k: Vec3) -> Void in
+            let pos: Vec3 = pa * k.x + pb * k.y + pc * k.z
+            if !whole, !mine, !map.sees(pos, slack: slack) { return }
+            let s: Vec3 = p.project(pos)
+            guard s.x >= 1, s.y >= 1, s.x < w - 2, s.y < h - 2 else { return }
+            let view: Vec3 = p.pose.t - pos, d: Float = length(view), normal: Vec3 = na * k.x + nb * k.y + nc * k.z
+            let cosine: Float = dot(normal, view) / d
+            guard mine || cosine > 0.1 else { return }
+            let margin: Float = min(min(s.x, s.y), min(w - s.x, h - s.y))
+            var g: Float = max(cosine, 0.05) / d
+            g *= g
+            g *= g * min(1, margin / 60)
+            let light: Vec3 = glow.at(s.x, s.y) * p.gain
+            sum[at] += SIMD4<Float>(light * g, g)
+            guard mine else { return }
+            let i = Int(s.x), j = Int(s.y), u: Float = s.x - Float(i), v: Float = s.y - Float(j), o = j * row + i * 3
+            var fine = SIMD4<Int16>(0, 0, 0, 1)
+            for ch in 0..<3 {
+                let top: Float = Float(rgb[o + ch]) * (1 - u) + Float(rgb[o + 3 + ch]) * u
+                let low: Float = Float(rgb[o + row + ch]) * (1 - u) + Float(rgb[o + row + 3 + ch]) * u
+                let value: Float = (top * (1 - v) + low * v) * p.gain[ch]
+                fine[ch] = Int16(max(-4000, min(4000, (value - light[ch]) * 8)))
+            }
+            detail[at] = fine
+        }
+    }
+
+    /// Colour of a texel: light plus detail.
+    @inline(__always) private func color(_ at: Int) -> SIMD4<Float> {
+        let s = sum[at], d = detail[at]
+        guard s.w > 0 else { return .zero }
+        var c = s / s.w + SIMD4<Float>(d) / 8
+        c.w = 1
+        return c
     }
 
     /// The finished skin, and the mesh with vertex colours taken from it. Spots that no photo saw take the colour around them.
@@ -124,7 +202,7 @@ public final class Painter {
         var out = mesh, acc = [SIMD4<Float>](repeating: .zero, count: mesh.positions.count)
         for t in 0..<mesh.triangleCount {
             let v = mesh.triangle(t), ids = [v.0, v.1, v.2]
-            for k in 0..<3 { let c = sum[corner(t, k)]; if c.w > 0 { acc[ids[k]] += SIMD4(c.x / c.w, c.y / c.w, c.z / c.w, 1) } }
+            for k in 0..<3 { let c = color(corner(t, k)); if c.w > 0 { acc[ids[k]] += c } }
         }
         var known = acc.map { $0.w > 0 }
         for i in acc.indices where known[i] { acc[i] /= acc[i].w }
@@ -146,8 +224,8 @@ public final class Painter {
                 for t in (q * chunk)..<min(n, (q + 1) * chunk) {
                     let (a, b, c) = mesh.triangle(t)
                     texels(t) { at, k in
-                        let s = sum[at], soft = colors[a] * k.x + colors[b] * k.y + colors[c] * k.z
-                        let v = s.w > 0 ? Vec3(s.x, s.y, s.z) / s.w : soft
+                        let s = color(at), soft = colors[a] * k.x + colors[b] * k.y + colors[c] * k.z
+                        let v = s.w > 0 ? Vec3(s.x, s.y, s.z) : soft
                         for ch in 0..<3 { px[at * 4 + ch] = UInt8(max(0, min(255, v[ch]))) }
                     }
                 }

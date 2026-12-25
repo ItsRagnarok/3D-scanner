@@ -15,7 +15,7 @@ enum Subject: String, Codable, CaseIterable, Identifiable {
         [Color(hex: 0x7DB9F5), Color(hex: 0xFFC933), Color(hex: 0xFF8468), Color(hex: 0xB9A3F7), Color(hex: 0xF7A1C4)][index]
     }
     var icon: String { ["building.columns", "building.2.crop.circle", "figure.stand", "sofa", "cube"][index] }
-    var range: String { ["2–4 m de perete", "40–80 cm", "1–1,5 m, fața la 30 cm", "1,5–3 m de perete", "30–50 cm"][index] }
+    var range: String { ["2–4 m de perete", "40–80 cm", "0,9–1,7 m, fața la 30 cm", "1,5–3 m de perete", "27–55 cm"][index] }
     var how: String { ["LiDAR", "LiDAR", "LiDAR sau TrueDepth", "LiDAR", "LiDAR"][index] }
 
     var prepTitle: String {
@@ -38,9 +38,9 @@ enum Subject: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .building: return Reach(1, 2, 4, 5)
         case .model: return Reach(0.22, 0.4, 0.8, 1.4)
-        case .person: return Reach(0.5, 1, 1.5, 2.3)
+        case .person: return Reach(0.5, 0.9, 1.7, 2.4)
         case .room: return Reach(0.6, 1.5, 3, 4.8)
-        case .object: return Reach(0.2, 0.3, 0.5, 0.9)
+        case .object: return Reach(0.2, 0.27, 0.55, 0.9)
         }
     }
 
